@@ -13,11 +13,15 @@ import (
 // Use SpawnInstanceWithResponseOptions with SpawnInstanceWithResponse to send
 // explicit zero or null values for fields that SpawnInstanceOptions would omit.
 type SpawnInstanceOptions struct {
-	Disposable  bool
-	Hostname    string
-	Args        []string
-	Shell       bool
-	Env         map[string]string
+	Disposable bool
+	Hostname   string
+	Args       []string
+	Shell      bool
+
+	// Env values override inherited variables. A nil value removes a variable;
+	// a pointer to an empty string keeps it present with an empty value.
+	Env map[string]*string
+
 	PreserveEnv bool
 	PreserveCwd bool
 	Cwd         string

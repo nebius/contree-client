@@ -14,11 +14,27 @@ from types import ModuleType
 
 import pytest
 
-from api_generator.loader import load_spec
+from api_generator.loader import Spec, load_spec
 from api_generator.python.emitter import generate
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 CLIENT_ROOT = REPO_ROOT / "client"
+
+
+@pytest.fixture
+def synthetic_spec() -> Spec:
+    """Minimal schema context required by SchemaConverter, fresh for each test."""
+    return Spec(
+        {
+            "components": {
+                "schemas": {
+                    "OperationSummary": {
+                        "properties": {"status": {"enum": ["SUCCESS", "FAILED"]}}
+                    }
+                }
+            }
+        }
+    )
 
 
 @pytest.fixture(scope="session")

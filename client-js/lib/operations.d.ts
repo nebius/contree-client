@@ -158,7 +158,7 @@ export declare function buildSpawnInstance(
     hostname?: string | undefined;
     args?: string[] | null | undefined;
     shell?: boolean | undefined;
-    env?: Record<string, string> | null | undefined;
+    env?: Record<string, string | null> | null | undefined;
     preserveEnv?: boolean | undefined;
     preserveCwd?: boolean | undefined;
     cwd?: string | undefined;
@@ -220,7 +220,7 @@ export declare function buildOperationSubprocessCreate(
     resourcesLimits?: ProcessResourcesLimits | undefined;
     args?: string[] | undefined;
     shell?: boolean | undefined;
-    env?: Record<string, string> | null | undefined;
+    env?: Record<string, string | null> | null | undefined;
     cwd?: string | null | undefined;
     uid?: number | null | undefined;
     gid?: number | null | undefined;

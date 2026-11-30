@@ -1389,7 +1389,7 @@ class ExecSpec(ContreeModel):
             "default": False,
         },
     )
-    env: dict[str, str] | None | EllipsisType = field(
+    env: dict[str, str | None] | None | EllipsisType = field(
         default=...,
         metadata={
             "description": (
@@ -1597,7 +1597,7 @@ class InstanceSpawnRequest(ContreeModel):
             "default": False,
         },
     )
-    env: dict[str, str] | None | EllipsisType = field(
+    env: dict[str, str | None] | None | EllipsisType = field(
         default=...,
         metadata={
             "description": (
@@ -1937,7 +1937,7 @@ class InstanceSpawnResponse(ContreeModel):
     hostname: str | EllipsisType = ...
     args: list[str] | EllipsisType = ...
     shell: bool | EllipsisType = ...
-    env: dict[str, str] | EllipsisType = ...
+    env: dict[str, str | None] | EllipsisType = ...
     preserve_env: bool | EllipsisType = ...
     preserve_cwd: bool | EllipsisType = ...
     cwd: str | EllipsisType = ...
@@ -2165,7 +2165,7 @@ class OperationInstanceMetadata(ContreeModel):
             "default": False,
         },
     )
-    env: dict[str, str] | None | EllipsisType = field(
+    env: dict[str, str | None] | None | EllipsisType = field(
         default=...,
         metadata={
             "description": (

@@ -79,6 +79,7 @@ class TypeKind(Enum):
     SEQUENCE = auto()
     MAP = auto()
     UNION = auto()
+    NULLABLE = auto()
 
 
 @dataclass(frozen=True)
@@ -123,6 +124,10 @@ def sequence_of(item: TypeRef) -> TypeRef:
 
 def dict_of(value: TypeRef) -> TypeRef:
     return TypeRef(TypeKind.MAP, arguments=(value,))
+
+
+def nullable_of(value: TypeRef) -> TypeRef:
+    return TypeRef(TypeKind.NULLABLE, arguments=(value,))
 
 
 def literal_of(values: list[str]) -> TypeRef:
@@ -421,7 +426,9 @@ class SchemaConverter:
                 return model_ref(nested), nullable
             additional = schema.get("additionalProperties")
             if isinstance(additional, dict):
-                value, _ = self.field_type(parent, json_name, additional)
+                value, value_nullable = self.field_type(parent, json_name, additional)
+                if value_nullable:
+                    value = nullable_of(value)
                 return dict_of(value), nullable
             return dict_of(ANY), nullable
         return ANY, nullable

@@ -1841,13 +1841,14 @@ func main() {
 	if err := mock.Mock(contree.OpSpawnInstance, contree.InstanceSpawnResponse{UUID: contree.Some("operation-1")}); err != nil {
 		log.Fatalf("mock instance creation: %v", err)
 	}
+	locale := "C"
 	response, err := client.SpawnInstance(
 		context.Background(),
 		"wc -l < /work/data.txt",
 		"tag:ubuntu:latest",
 		contree.SpawnInstanceOptions{
 			Shell:      true,
-			Env:        map[string]string{"LC_ALL": "C"},
+			Env:        map[string]*string{"LC_ALL": &locale},
 			Cwd:        "/work",
 			Timeout:    time.Minute,
 			Disposable: true,
@@ -2874,7 +2875,7 @@ type ExecSpec struct {
 	Command          string                           `json:"command"`
 	Args             Optional[[]string]               `json:"args"`
 	Shell            Optional[bool]                   `json:"shell"`
-	Env              Optional[map[string]string]      `json:"env"`
+	Env              Optional[map[string]*string]     `json:"env"`
 	Cwd              Optional[string]                 `json:"cwd"`
 	UID              Optional[int64]                  `json:"uid"`
 	GID              Optional[int64]                  `json:"gid"`
@@ -3783,7 +3784,7 @@ type InstanceSpawnRequest struct {
 	Image            string                            `json:"image"`
 	Args             Optional[[]string]                `json:"args"`
 	Shell            Optional[bool]                    `json:"shell"`
-	Env              Optional[map[string]string]       `json:"env"`
+	Env              Optional[map[string]*string]      `json:"env"`
 	PreserveEnv      Optional[bool]                    `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                    `json:"preserve_cwd"`
 	Cwd              Optional[string]                  `json:"cwd"`
@@ -3830,7 +3831,7 @@ type InstanceSpawnResponse struct {
 	Hostname         Optional[string]                     `json:"hostname"`
 	Args             Optional[[]string]                   `json:"args"`
 	Shell            Optional[bool]                       `json:"shell"`
-	Env              Optional[map[string]string]          `json:"env"`
+	Env              Optional[map[string]*string]         `json:"env"`
 	PreserveEnv      Optional[bool]                       `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                       `json:"preserve_cwd"`
 	Cwd              Optional[string]                     `json:"cwd"`
@@ -4576,7 +4577,7 @@ type OperationInstanceMetadata struct {
 	Image            string                               `json:"image"`
 	Args             Optional[[]string]                   `json:"args"`
 	Shell            Optional[bool]                       `json:"shell"`
-	Env              Optional[map[string]string]          `json:"env"`
+	Env              Optional[map[string]*string]         `json:"env"`
 	PreserveEnv      Optional[bool]                       `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                       `json:"preserve_cwd"`
 	Cwd              Optional[string]                     `json:"cwd"`
@@ -4728,7 +4729,7 @@ type OperationSubprocessCreateOptions struct {
 	ResourcesLimits  Optional[ProcessResourcesLimits]
 	Args             Optional[[]string]
 	Shell            Optional[bool]
-	Env              Optional[map[string]string]
+	Env              Optional[map[string]*string]
 	Cwd              Optional[string]
 	UID              Optional[int64]
 	GID              Optional[int64]
@@ -5125,11 +5126,15 @@ Use SpawnInstanceWithResponseOptions with SpawnInstanceWithResponse to send expl
 
 ```go
 type SpawnInstanceOptions struct {
-	Disposable  bool
-	Hostname    string
-	Args        []string
-	Shell       bool
-	Env         map[string]string
+	Disposable bool
+	Hostname   string
+	Args       []string
+	Shell      bool
+
+	// Env values override inherited variables. A nil value removes a variable;
+	// a pointer to an empty string keeps it present with an empty value.
+	Env map[string]*string
+
 	PreserveEnv bool
 	PreserveCwd bool
 	Cwd         string
@@ -5165,7 +5170,7 @@ type SpawnInstanceWithResponseOptions struct {
 	Hostname         Optional[string]
 	Args             Optional[[]string]
 	Shell            Optional[bool]
-	Env              Optional[map[string]string]
+	Env              Optional[map[string]*string]
 	PreserveEnv      Optional[bool]
 	PreserveCwd      Optional[bool]
 	Cwd              Optional[string]

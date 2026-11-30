@@ -1,6 +1,13 @@
-"""JS emitter output checks that need no generated package on disk."""
+"""JS emitter output and generated TypeScript declaration checks."""
 
 from __future__ import annotations
+
+import shutil
+import subprocess
+import textwrap
+from pathlib import Path
+
+import pytest
 
 from api_generator.ir import (
     ArgumentDef,
@@ -17,6 +24,7 @@ from api_generator.ir import (
     RequestDef,
     ResponseDef,
     ResponseMode,
+    SchemaConverter,
     SpecIR,
     TypeKind,
     TypeRef,
@@ -35,7 +43,73 @@ from api_generator.js.emitter import (
     render_parse_fn,
     ts_params,
 )
-from api_generator.loader import load_spec
+from api_generator.loader import Spec, load_spec
+
+
+def test_nullable_map_declarations_compile(
+    tmp_path: Path, synthetic_spec: Spec
+) -> None:
+    node = shutil.which("node")
+    tsc = (
+        Path(__file__).resolve().parents[2]
+        / "client-js/node_modules/typescript/bin/tsc"
+    )
+    if node is None or not tsc.is_file():
+        pytest.skip("Node and client-js TypeScript dependencies are required")
+
+    converter = SchemaConverter(synthetic_spec)
+    converter.convert_object(
+        "Sample",
+        {
+            "type": "object",
+            "required": ["nullable_values", "string_values"],
+            "properties": {
+                "nullable_values": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string", "nullable": True},
+                },
+                "string_values": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                },
+            },
+        },
+    )
+    (tmp_path / "models.d.ts").write_text(
+        render_class_dts(converter.model_by_name("Sample")), encoding="utf-8"
+    )
+    (tmp_path / "check.ts").write_text(
+        textwrap.dedent(
+            """\
+            import { Sample } from "./models.js";
+
+            new Sample({ nullableValues: { key: null }, stringValues: { key: "" } });
+
+            // @ts-expect-error Non-nullable map entries reject null.
+            new Sample({ nullableValues: {}, stringValues: { key: null } });
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    completed = subprocess.run(
+        [
+            node,
+            str(tsc),
+            "--noEmit",
+            "--strict",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "check.ts",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
 
 
 def test_reserved_word_param_is_aliased(spec_source: str) -> None:

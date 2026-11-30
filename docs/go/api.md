@@ -94,13 +94,14 @@ HTTP status, and SSE errors. `APIConnectionError` retains its cause for
 `SpawnInstance` returns the full `InstanceSpawnResponse`. Common options use ordinary Go values:
 
 ```go
+locale := "C"
 response, err := client.SpawnInstance(
     ctx,
     "wc -l < /work/data.txt",
     "tag:ubuntu:latest",
     contree.SpawnInstanceOptions{
         Shell:      true,
-        Env:        map[string]string{"LC_ALL": "C"},
+        Env:        map[string]*string{"LC_ALL": &locale},
         Cwd:        "/work",
         Timeout:    time.Minute,
         Disposable: true,
@@ -161,13 +162,23 @@ explicit request values that `SpawnInstance` would omit:
 ```go
 options := &contree.SpawnInstanceWithResponseOptions{
     Shell:   contree.Some(false),
-    Env:     contree.Null[map[string]string](),
+    Env:     contree.Null[map[string]*string](),
     Timeout: contree.Some(int64(0)),
 }
 ```
 
 Use `contree.Null[T]()` only when the API distinguishes explicit JSON `null`
 from omission.
+
+Environment overrides use `map[string]*string`. Omit a key to inherit its value,
+use `nil` to remove it, or point to a string to set it (including an empty string):
+
+```go
+empty := ""
+options := contree.SpawnInstanceOptions{
+    Env: map[string]*string{"REMOVE": nil, "EMPTY": &empty},
+}
+```
 
 ## Pagination and streams
 

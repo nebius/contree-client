@@ -99,6 +99,8 @@ def ts_type(type_ref: TypeRef) -> str:
         return f"readonly {ts_type(type_ref.arguments[0])}[]"
     if type_ref.kind is TypeKind.MAP:
         return f"Record<string, {ts_type(type_ref.arguments[0])}>"
+    if type_ref.kind is TypeKind.NULLABLE:
+        return f"{ts_type(type_ref.arguments[0])} | null"
     if type_ref.kind is TypeKind.UNION:
         rendered: list[str] = []
         for item in type_ref.arguments:
@@ -117,6 +119,9 @@ def ordered_fields(model: ModelDef) -> list[FieldDef]:
 
 def parse_type(type_ref: TypeRef, expr: str) -> str | None:
     """Return a wire decoder expression, or None for identity."""
+    if type_ref.kind is TypeKind.NULLABLE:
+        inner = parse_type(type_ref.arguments[0], expr)
+        return None if inner is None else f"({expr} === null ? null : {inner})"
     if type_ref.kind is TypeKind.DATETIME:
         return f"parseDatetime({expr})"
     if type_ref.kind is TypeKind.MODEL:
@@ -139,6 +144,9 @@ def parse_type(type_ref: TypeRef, expr: str) -> str | None:
 
 def dump_type(type_ref: TypeRef, expr: str) -> str | None:
     """Return a wire encoder expression, or None for identity."""
+    if type_ref.kind is TypeKind.NULLABLE:
+        inner = dump_type(type_ref.arguments[0], expr)
+        return None if inner is None else f"({expr} === null ? null : {inner})"
     if type_ref.kind is TypeKind.DATETIME:
         return f"{expr}.toISOString()"
     if type_ref.kind is TypeKind.MODEL:

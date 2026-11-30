@@ -411,8 +411,8 @@ Client methods
       the command field must be a path to an executable and args will be
       used. Environment variables from the image are inherited in both
       modes.
-   :param options.env: ``Record<string, string> | null | undefined`` —
-      Environment overrides for the main process. Image-defined variables
+   :param options.env: ``Record<string, string | null> | null | undefined``
+      — Environment overrides for the main process. Image-defined variables
       are inherited in both shell and direct execution. Omitted keys retain
       their inherited values. A null value removes a variable; an empty
       string keeps it present with an empty value. Omitting env or setting
@@ -749,12 +749,12 @@ Client methods
       command if shell is set to false. Example: ``["arg1","arg2"]``.
    :param options.shell: ``boolean | undefined`` — Run command through a
       shell expression; args are ignored when shell is true.
-   :param options.env: ``Record<string, string> | null | undefined`` —
-      Environment overrides for the child process. Image-defined variables
-      are inherited in both shell and direct execution. Omitted keys retain
-      their inherited values. A null value removes a variable; an empty
-      string keeps it present with an empty value. Omitting env or setting
-      the whole field to null applies no overrides.
+   :param options.env: ``Record<string, string | null> | null | undefined``
+      — Environment overrides for the child process. Image-defined
+      variables are inherited in both shell and direct execution. Omitted
+      keys retain their inherited values. A null value removes a variable;
+      an empty string keeps it present with an empty value. Omitting env or
+      setting the whole field to null applies no overrides.
    :param options.cwd: ``string | null | undefined`` — Working directory.
       Omission or null inherits the keep-alive instance's resolved working
       directory; otherwise, it uses the image or server default. An
@@ -2210,12 +2210,12 @@ Models
 
    .. js:attribute:: ExecSpec.env
 
-      ``Record<string, string> | null`` (optional) — Environment overrides
-      for the child process. Image-defined variables are inherited in both
-      shell and direct execution. Omitted keys retain their inherited
-      values. A null value removes a variable; an empty string keeps it
-      present with an empty value. Omitting env or setting the whole field
-      to null applies no overrides.
+      ``Record<string, string | null> | null`` (optional) — Environment
+      overrides for the child process. Image-defined variables are
+      inherited in both shell and direct execution. Omitted keys retain
+      their inherited values. A null value removes a variable; an empty
+      string keeps it present with an empty value. Omitting env or setting
+      the whole field to null applies no overrides.
 
    .. js:attribute:: ExecSpec.cwd
 
@@ -2335,12 +2335,12 @@ Models
 
    .. js:attribute:: InstanceSpawnRequest.env
 
-      ``Record<string, string> | null`` (optional) — Environment overrides
-      for the main process. Image-defined variables are inherited in both
-      shell and direct execution. Omitted keys retain their inherited
-      values. A null value removes a variable; an empty string keeps it
-      present with an empty value. Omitting env or setting the whole field
-      to null applies no overrides. Example:
+      ``Record<string, string | null> | null`` (optional) — Environment
+      overrides for the main process. Image-defined variables are inherited
+      in both shell and direct execution. Omitted keys retain their
+      inherited values. A null value removes a variable; an empty string
+      keeps it present with an empty value. Omitting env or setting the
+      whole field to null applies no overrides. Example:
       ``{"KEY1":"value1","KEY2":"value2"}``.
 
    .. js:attribute:: InstanceSpawnRequest.preserveEnv
@@ -2586,7 +2586,7 @@ Models
 
    .. js:attribute:: InstanceSpawnResponse.env
 
-      ``Record<string, string>`` (optional)
+      ``Record<string, string | null>`` (optional)
 
    .. js:attribute:: InstanceSpawnResponse.preserveEnv
 
@@ -2751,12 +2751,12 @@ Models
 
    .. js:attribute:: OperationInstanceMetadata.env
 
-      ``Record<string, string> | null`` (optional) — Environment overrides
-      for the main process. Image-defined variables are inherited in both
-      shell and direct execution. Omitted keys retain their inherited
-      values. A null value removes a variable; an empty string keeps it
-      present with an empty value. Omitting env or setting the whole field
-      to null applies no overrides. Example:
+      ``Record<string, string | null> | null`` (optional) — Environment
+      overrides for the main process. Image-defined variables are inherited
+      in both shell and direct execution. Omitted keys retain their
+      inherited values. A null value removes a variable; an empty string
+      keeps it present with an empty value. Omitting env or setting the
+      whole field to null applies no overrides. Example:
       ``{"KEY1":"value1","KEY2":"value2"}``.
 
    .. js:attribute:: OperationInstanceMetadata.preserveEnv

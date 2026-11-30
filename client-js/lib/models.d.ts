@@ -408,7 +408,7 @@ export declare class ExecSpec {
   resourcesLimits?: ProcessResourcesLimits;
   args?: string[];
   shell?: boolean;
-  env?: Record<string, string> | null;
+  env?: Record<string, string | null> | null;
   cwd?: string | null;
   uid?: number | null;
   gid?: number | null;
@@ -420,7 +420,7 @@ export declare class ExecSpec {
     resourcesLimits?: ProcessResourcesLimits | null;
     args?: string[] | null;
     shell?: boolean | null;
-    env?: Record<string, string> | null;
+    env?: Record<string, string | null> | null;
     cwd?: string | null;
     uid?: number | null;
     gid?: number | null;
@@ -455,7 +455,7 @@ export declare class InstanceSpawnRequest {
   hostname?: string;
   args?: string[] | null;
   shell?: boolean;
-  env?: Record<string, string> | null;
+  env?: Record<string, string | null> | null;
   preserveEnv?: boolean;
   preserveCwd?: boolean;
   cwd?: string;
@@ -475,7 +475,7 @@ export declare class InstanceSpawnRequest {
     hostname?: string | null;
     args?: string[] | null;
     shell?: boolean | null;
-    env?: Record<string, string> | null;
+    env?: Record<string, string | null> | null;
     preserveEnv?: boolean | null;
     preserveCwd?: boolean | null;
     cwd?: string | null;
@@ -577,7 +577,7 @@ export declare class InstanceSpawnResponse {
   hostname?: string;
   args?: string[];
   shell?: boolean;
-  env?: Record<string, string>;
+  env?: Record<string, string | null>;
   preserveEnv?: boolean;
   preserveCwd?: boolean;
   cwd?: string;
@@ -599,7 +599,7 @@ export declare class InstanceSpawnResponse {
     hostname?: string | null;
     args?: string[] | null;
     shell?: boolean | null;
-    env?: Record<string, string> | null;
+    env?: Record<string, string | null> | null;
     preserveEnv?: boolean | null;
     preserveCwd?: boolean | null;
     cwd?: string | null;
@@ -655,7 +655,7 @@ export declare class OperationInstanceMetadata {
   hostname?: string;
   args?: string[] | null;
   shell?: boolean;
-  env?: Record<string, string> | null;
+  env?: Record<string, string | null> | null;
   preserveEnv?: boolean;
   preserveCwd?: boolean;
   cwd?: string;
@@ -676,7 +676,7 @@ export declare class OperationInstanceMetadata {
     hostname?: string | null;
     args?: string[] | null;
     shell?: boolean | null;
-    env?: Record<string, string> | null;
+    env?: Record<string, string | null> | null;
     preserveEnv?: boolean | null;
     preserveCwd?: boolean | null;
     cwd?: string | null;

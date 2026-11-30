@@ -22,10 +22,12 @@ from api_generator.ir import (
     FieldDef,
     ModelDef,
     ModelTrait,
+    SchemaConverter,
     SpecIR,
     TypeKind,
     TypeRef,
 )
+from api_generator.loader import Spec
 
 
 def make_ir(
@@ -121,6 +123,7 @@ def test_go_type_maps_every_type_kind() -> None:
         TypeKind.SEQUENCE: "[]string",
         TypeKind.MAP: "map[string]int64",
         TypeKind.UNION: "StringOrInt64",
+        TypeKind.NULLABLE: "*string",
     }
     refs = {
         TypeKind.ANY: TypeRef(TypeKind.ANY),
@@ -138,6 +141,7 @@ def test_go_type_maps_every_type_kind() -> None:
         TypeKind.LIST: TypeRef(TypeKind.LIST, arguments=(string,)),
         TypeKind.SEQUENCE: TypeRef(TypeKind.SEQUENCE, arguments=(string,)),
         TypeKind.MAP: TypeRef(TypeKind.MAP, arguments=(integer,)),
+        TypeKind.NULLABLE: TypeRef(TypeKind.NULLABLE, arguments=(string,)),
         TypeKind.UNION: TypeRef(
             TypeKind.UNION,
             arguments=(string, integer),
@@ -150,6 +154,69 @@ def test_go_type_maps_every_type_kind() -> None:
         arguments=(string, TypeRef(TypeKind.BOOLEAN)),
     )
     assert go_type(fallback) == "json.RawMessage"
+
+
+def test_nullable_map_values_round_trip(tmp_path: Path, synthetic_spec: Spec) -> None:
+    converter = SchemaConverter(synthetic_spec)
+    converter.convert_object(
+        "Sample",
+        {
+            "type": "object",
+            "properties": {
+                "values": {
+                    "type": "object",
+                    "nullable": True,
+                    "additionalProperties": {"type": "string", "nullable": True},
+                }
+            },
+        },
+    )
+
+    go_test(
+        tmp_path,
+        make_ir(converter.models),
+        r"""
+            package contree
+
+            import (
+                "encoding/json"
+                "reflect"
+                "testing"
+            )
+
+            func TestNullableMapValuesRoundTrip(t *testing.T) {
+                for _, wire := range []string{
+                    `{}`,
+                    `{"values":null}`,
+                    `{"values":{}}`,
+                    `{"values":{"null":null,"empty":"","text":"value"}}`,
+                } {
+                    t.Run(wire, func(t *testing.T) {
+                        var model Sample
+                        if err := json.Unmarshal([]byte(wire), &model); err != nil {
+                            t.Fatal(err)
+                        }
+
+                        encoded, err := json.Marshal(model)
+                        if err != nil {
+                            t.Fatal(err)
+                        }
+
+                        var got, want any
+                        if err := json.Unmarshal(encoded, &got); err != nil {
+                            t.Fatal(err)
+                        }
+                        if err := json.Unmarshal([]byte(wire), &want); err != nil {
+                            t.Fatal(err)
+                        }
+                        if !reflect.DeepEqual(got, want) {
+                            t.Fatalf("JSON = %s, want %s", encoded, wire)
+                        }
+                    })
+                }
+            }
+        """,
+    )
 
 
 def test_optional_normalizes_nil_and_failed_decode_is_atomic(tmp_path: Path) -> None:

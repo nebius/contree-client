@@ -42,13 +42,14 @@ if err != nil {
 `SpawnInstance` accepts ordinary Go values and returns the full response:
 
 ```go
+locale := "C"
 response, err := client.SpawnInstance(
     ctx,
     "wc -l < /work/data.txt",
     "tag:ubuntu:latest",
     contree.SpawnInstanceOptions{
         Shell:      true,
-        Env:        map[string]string{"LC_ALL": "C"},
+        Env:        map[string]*string{"LC_ALL": &locale},
         Cwd:        "/work",
         Timeout:    time.Minute,
         Disposable: true,
