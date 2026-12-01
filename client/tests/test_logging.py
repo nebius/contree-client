@@ -6,7 +6,7 @@ from types import ModuleType
 
 import pytest
 
-from tests.conftest import PROJECT, TOKEN, make_client
+from tests.conftest import PROJECT, TOKEN, make_client, make_invoke
 from tests.stub_server import IMAGE_UUID, OPERATION_UUID, StubServer
 
 
@@ -61,6 +61,22 @@ def test_silent_by_default(
     assert not [
         record for record in caplog.records if record.name.startswith("contree_client")
     ]
+
+
+@pytest.mark.parametrize("backend", ["httpx", "httpx_async"])
+@pytest.mark.parametrize(
+    "level", [logging.DEBUG, logging.INFO, logging.WARNING, logging.ERROR]
+)
+def test_httpx_request_logging(backend, level, stub_server, caplog):
+    with caplog.at_level(level), caplog.at_level(logging.NOTSET, logger="httpx"):
+        client = make_client(backend, stub_server.base_url)
+        httpx_log = logging.getLogger("httpx")
+        assert httpx_log.getEffectiveLevel() == (
+            logging.WARNING if level == logging.INFO else level
+        )
+        httpx_log.setLevel(level)
+        make_invoke(backend, lambda: client)("whoami")
+        assert any(r.name == "httpx" for r in caplog.records) == (level <= logging.INFO)
 
 
 def test_debug_logging_when_enabled(
