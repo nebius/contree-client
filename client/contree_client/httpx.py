@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import ssl
 from collections.abc import AsyncGenerator, Iterator
 from contextlib import contextmanager
@@ -89,6 +90,8 @@ class ContreeClient(base.ContreeSyncClient):
             timeout=timeout,
             verify=ssl_context if ssl_context is not None else True,
         )
+        if (log := logging.getLogger("httpx")).getEffectiveLevel() == logging.INFO:
+            log.setLevel(logging.WARNING)
 
     def request(self, spec: RequestSpec) -> ResponseData:
         url = self.build_url(spec)
@@ -210,6 +213,8 @@ class ContreeAsyncClient(base.ContreeAsyncClient):
             timeout=timeout,
             verify=ssl_context if ssl_context is not None else True,
         )
+        if (log := logging.getLogger("httpx")).getEffectiveLevel() == logging.INFO:
+            log.setLevel(logging.WARNING)
 
     async def request(self, spec: RequestSpec) -> ResponseData:
         url = self.build_url(spec)
