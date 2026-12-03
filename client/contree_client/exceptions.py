@@ -15,6 +15,8 @@ class APIConnectionError(ContreeError):
     ``timed_out`` identifies a timeout without exposing a backend type.
     """
 
+    _certificate_verification_failed = False
+
     def __init__(self, message: str, *, timed_out: bool = False) -> None:
         super().__init__(message)
         self.timed_out = timed_out

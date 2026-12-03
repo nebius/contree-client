@@ -8,8 +8,17 @@ import json
 import logging
 import math
 import re
+import ssl
 import zlib
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -62,6 +71,7 @@ REQUEST_DEADLINE_MESSAGE = "request deadline exceeded"
 
 
 IteratorItem = TypeVar("IteratorItem")
+TransportResult = TypeVar("TransportResult")
 
 
 @contextmanager
@@ -94,6 +104,27 @@ def remaining_timeout(
     if maximum is None:
         return remaining
     return min(remaining, maximum)
+
+
+async def _await_archive_transport(
+    awaitable: Awaitable[TransportResult], timeout: float | None
+) -> TransportResult:
+    if timeout is None:
+        return await awaitable
+    # On Python 3.10, wait_for can lose caller cancellation if the child
+    # finishes at the same time. Drain the child on every exit.
+    operation = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait((operation,), timeout=timeout)
+        if not done:
+            raise TimeoutError(REQUEST_DEADLINE_MESSAGE)
+        return operation.result()
+    finally:
+        if not operation.done():
+            operation.cancel()
+            await asyncio.gather(operation, return_exceptions=True)
+        elif not operation.cancelled():
+            operation.exception()
 
 
 def redact_json(value: Any) -> Any:
@@ -200,6 +231,8 @@ class RequestSpec:
     # SSE read inactivity limit. Any incoming data, including ping frames,
     # renews this budget. None disables it; deadline still bounds the stream.
     read_timeout: float | None = None
+    # The archive iterator owns retries and needs detectable premature EOF.
+    _instance_archive: bool = False
 
 
 @dataclass
@@ -306,13 +339,48 @@ def retry_generator(delays: tuple[float, ...] = RETRY_DELAYS) -> Iterator[float]
     return generator()
 
 
+def _iter_exception_chain(
+    error: BaseException,
+    *,
+    unwrap: Callable[[BaseException], BaseException | None] | None = None,
+) -> Iterator[BaseException]:
+    pending: list[BaseException] = [error]
+    seen: set[int] = set()
+    while pending:
+        exc = pending.pop()
+        if id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        yield exc
+        if exc.__cause__ is not None:
+            pending.append(exc.__cause__)
+        elif not exc.__suppress_context__ and exc.__context__ is not None:
+            pending.append(exc.__context__)
+        # urllib3 and requests also pass nested exceptions as arguments.
+        pending.extend(arg for arg in exc.args if isinstance(arg, BaseException))
+        if unwrap is not None and (nested := unwrap(exc)) is not None:
+            pending.append(nested)
+
+
+def is_certificate_verification_error(error: APIConnectionError) -> bool:
+    """Find a certificate failure inside the transport's exception wrappers."""
+    return any(
+        isinstance(exc, ssl.SSLCertVerificationError)
+        or (
+            isinstance(exc, APIConnectionError) and exc._certificate_verification_failed
+        )
+        for exc in _iter_exception_chain(error)
+    )
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Opt-in retries for buffered request failures.
+    """Opt-in retries for buffered requests and instance archive downloads.
 
     Retries ``APIConnectionError`` and the configured HTTP statuses.
-    ``server_errors`` extends this to every 5xx status. SSE consumers
-    handle stream reconnection separately.
+    ``server_errors`` extends this to every 5xx status for buffered requests.
+    Instance archive downloads retry transient failures before the first byte.
+    SSE consumers handle stream reconnection separately.
     """
 
     # 425 (Too Early) and 429 (Too Many Requests) are a backend

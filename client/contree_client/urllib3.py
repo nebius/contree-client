@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from typing import Any
 
 import urllib3
+from urllib3.util.ssl_match_hostname import CertificateError
 
 from . import base
 from .exceptions import APIConnectionError
@@ -16,6 +17,7 @@ from .runtime import (
     RequestSpec,
     ResponseData,
     RetryPolicy,
+    _iter_exception_chain,
     error_for_response,
     library_version,
     preserve_response_status,
@@ -23,6 +25,38 @@ from .runtime import (
 )
 from .spec_info import DEFAULT_BASE_URL
 from .types import logger
+
+_FINGERPRINT_ERROR_PREFIXES = (
+    'Fingerprints did not match. Expected "',
+    "Fingerprint of invalid length: ",
+    "Hash function implementation unavailable for fingerprint length: ",
+)
+
+
+def _unwrap_urllib3_error(exc: BaseException) -> BaseException | None:
+    if isinstance(exc, urllib3.exceptions.MaxRetryError):
+        return exc.reason
+    if isinstance(exc, urllib3.exceptions.ProxyError):
+        return exc.original_error
+    return None
+
+
+def _is_urllib3_certificate_verification_error(error: BaseException) -> bool:
+    for exc in _iter_exception_chain(error, unwrap=_unwrap_urllib3_error):
+        if isinstance(exc, (ssl.SSLCertVerificationError, CertificateError)):
+            return True
+        # urllib3 reports pin failures with a generic SSLError.
+        if (
+            isinstance(exc, urllib3.exceptions.SSLError)
+            and len(exc.args) == 1
+            and isinstance(message := exc.args[0], str)
+            and (
+                message == "No certificate for the peer."
+                or message.startswith(_FINGERPRINT_ERROR_PREFIXES)
+            )
+        ):
+            return True
+    return False
 
 
 @contextmanager
@@ -46,7 +80,10 @@ def normalize_errors() -> Iterator[None]:
         timed_out = isinstance(
             reason, urllib3.exceptions.TimeoutError
         ) and not isinstance(reason, urllib3.exceptions.NewConnectionError)
-        raise APIConnectionError(str(exc), timed_out=timed_out) from exc
+        error = APIConnectionError(str(exc), timed_out=timed_out)
+        if _is_urllib3_certificate_verification_error(exc):
+            error._certificate_verification_failed = True
+        raise error from exc
 
 
 class ContreeClient(base.ContreeSyncClient):
