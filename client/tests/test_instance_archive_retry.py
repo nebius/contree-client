@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import ssl
 import threading
 import time
 from collections.abc import AsyncIterator, Iterator
@@ -17,6 +18,7 @@ import pytest
 import requests
 import urllib3
 from conftest import BACKENDS, TOKEN, client_class, make_invoke
+from urllib3.util.ssl_match_hostname import CertificateError, match_hostname
 
 from contree_client import APIConnectionError, APIStatusError, RetryPolicy
 from contree_client.aiohttp import ContreeAsyncClient
@@ -197,14 +199,40 @@ def test_instance_archive_aiohttp_connector_failure(
 
 
 @pytest.mark.parametrize("backend", ("urllib3", "requests"))
-@pytest.mark.parametrize("pin", ("00" * 32, "00"), ids=("mismatch", "invalid-length"))
-def test_instance_archive_invalid_fingerprint_is_terminal(
-    backend: str, pin: str
+@pytest.mark.parametrize(
+    ("failure", "expected_attempts"),
+    (
+        ("pin-mismatch", 1),
+        ("pin-length", 1),
+        ("hostname", 1),
+        ("proxy-pin", 1),
+        ("proxy-tls-eof", 3),
+    ),
+)
+def test_instance_archive_tls_failure_attempts(
+    backend: str, failure: str, expected_attempts: int
 ) -> None:
-    with pytest.raises(urllib3.exceptions.SSLError) as mismatch:
-        urllib3.util.assert_fingerprint(b"peer certificate", pin)
-    wrapped = requests.exceptions.SSLError(
-        urllib3.exceptions.MaxRetryError(None, REQUEST_PATH, mismatch.value)
+    if failure == "hostname":
+        with pytest.raises(CertificateError) as hostname:
+            match_hostname(
+                {"subjectAltName": (("DNS", "peer.example"),)}, "wrong.example"
+            )
+        tls_error = urllib3.exceptions.SSLError(hostname.value)
+    elif failure == "proxy-tls-eof":
+        tls_error = urllib3.exceptions.SSLError(ssl.SSLEOFError("TLS peer closed"))
+    else:
+        pin = "00" if failure == "pin-length" else "00" * 32
+        with pytest.raises(urllib3.exceptions.SSLError) as pin_error:
+            urllib3.util.assert_fingerprint(b"peer certificate", pin)
+        tls_error = pin_error.value
+
+    transport_error: Exception = tls_error
+    requests_error = requests.exceptions.SSLError
+    if failure.startswith("proxy-"):
+        transport_error = urllib3.exceptions.ProxyError("Connect failed", tls_error)
+        requests_error = requests.exceptions.ProxyError
+    wrapped = requests_error(
+        urllib3.exceptions.MaxRetryError(None, REQUEST_PATH, transport_error)
     )
     attempts = 0
 
@@ -212,16 +240,16 @@ def test_instance_archive_invalid_fingerprint_is_terminal(
         def request(self, *args: Any, **kwargs: Any) -> Any:
             nonlocal attempts
             attempts += 1
-            raise mismatch.value
+            raise transport_error
 
-    class PinningAdapter(requests.adapters.HTTPAdapter):
+    class FailingAdapter(requests.adapters.HTTPAdapter):
         def send(self, *args: Any, **kwargs: Any) -> Any:
             nonlocal attempts
             attempts += 1
             raise wrapped
 
     with requests.Session() as session, Pool() as pool:
-        session.mount("https://", PinningAdapter())
+        session.mount("https://", FailingAdapter())
         backend_options = (
             {"requests_session": session}
             if backend == "requests"
@@ -238,9 +266,9 @@ def test_instance_archive_invalid_fingerprint_is_terminal(
         ):
             next(client.inspect_instance_archive(OPERATION_UUID, "/etc"))
 
-    assert attempts == 1
+    assert attempts == expected_attempts
     assert caught.value.__cause__ is (
-        wrapped if backend == "requests" else mismatch.value
+        wrapped if backend == "requests" else transport_error
     )
 
 
