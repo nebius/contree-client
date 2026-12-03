@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from textwrap import dedent, indent
 
 from api_generator.documentation import (
     build_docstring,
@@ -2240,8 +2241,53 @@ def emit_instance_archive_method(
 ) -> list[str]:
     prefix = "async " if async_mode else ""
     iterator = "AsyncGenerator[bytes, None]" if async_mode else "Iterator[bytes]"
-    close = "async with aclosing" if async_mode else "with closing_iterator"
+    stream_context = "async with aclosing" if async_mode else "with closing_iterator"
     sleeper = "await asyncio.sleep" if async_mode else "time.sleep"
+    body = dedent(f"""\
+        spec = operations.build_{operation.name}({render_passthrough(operation)})
+        spec.deadline = deadline
+        spec._instance_archive = True
+        policy = self.retry
+        max_attempts = policy.max_attempts if policy is not None else 1
+        delays = retry_generator(policy.delays) if policy is not None else iter(())
+        attempt = 0
+        delivered = False
+        while True:
+            remaining_timeout(deadline, None)
+            attempt += 1
+            self.log_request(spec)
+            try:
+                {stream_context}(
+                    self.stream(spec, auto_decompress=not compressed)
+                ) as source:
+                    {prefix}for chunk in source:
+                        remaining_timeout(deadline, None)
+                        delivered = delivered or bool(chunk)
+                        self.log.debug("stream chunk: %d bytes", len(chunk))
+                        yield chunk
+                        remaining_timeout(deadline, None)
+            except APIConnectionError as exc:
+                if is_certificate_verification_error(exc):
+                    raise
+                if deadline_due(deadline):
+                    raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc
+                if delivered or (
+                    max_attempts is not None and attempt >= max_attempts
+                ):
+                    raise
+                delay = next(delays) * uniform(0.8, 1.2)
+                retry_at = time.monotonic() + delay
+                if deadline is not None:
+                    retry_at = min(retry_at, deadline)
+                self.log.warning(
+                    "archive connection failed (%s), retrying", type(exc).__name__
+                )
+                while time.monotonic() < retry_at:
+                    {sleeper}(max(0.0, retry_at - time.monotonic()))
+            else:
+                remaining_timeout(deadline, None)
+                return
+        """)
     return [
         f"{prefix}def {operation.name}({method_signature(operation)}, *, "
         f"compressed: bool = False, deadline: float | None = None) -> {iterator}:",
@@ -2256,49 +2302,7 @@ def emit_instance_archive_method(
                 ),
             ],
         ),
-        f"{INDENT}spec = operations.build_{operation.name}("
-        f"{render_passthrough(operation)})",
-        f"{INDENT}spec.deadline = deadline",
-        f"{INDENT}spec._instance_archive = True",
-        f"{INDENT}policy = self.retry",
-        f"{INDENT}max_attempts = policy.max_attempts if policy is not None else 1",
-        f"{INDENT}delays = retry_generator(policy.delays) "
-        "if policy is not None else iter(())",
-        f"{INDENT}attempt = 0",
-        f"{INDENT}delivered = False",
-        f"{INDENT}while True:",
-        f"{INDENT * 2}remaining_timeout(deadline, None)",
-        f"{INDENT * 2}attempt += 1",
-        f"{INDENT * 2}self.log_request(spec)",
-        f"{INDENT * 2}try:",
-        f"{INDENT * 3}{close}("
-        "self.stream(spec, auto_decompress=not compressed)) as source:",
-        f"{INDENT * 4}{prefix}for chunk in source:",
-        f"{INDENT * 5}remaining_timeout(deadline, None)",
-        f"{INDENT * 5}delivered = delivered or bool(chunk)",
-        f'{INDENT * 5}self.log.debug("stream chunk: %d bytes", len(chunk))',
-        f"{INDENT * 5}yield chunk",
-        f"{INDENT * 5}remaining_timeout(deadline, None)",
-        f"{INDENT * 2}except APIConnectionError as exc:",
-        f"{INDENT * 3}if is_certificate_verification_error(exc):",
-        f"{INDENT * 4}raise",
-        f"{INDENT * 3}if deadline_due(deadline):",
-        f"{INDENT * 4}raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc",
-        f"{INDENT * 3}if delivered or (",
-        f"{INDENT * 4}max_attempts is not None and attempt >= max_attempts",
-        f"{INDENT * 3}):",
-        f"{INDENT * 4}raise",
-        f"{INDENT * 3}delay = next(delays) * uniform(0.8, 1.2)",
-        f"{INDENT * 3}retry_at = time.monotonic() + delay",
-        f"{INDENT * 3}if deadline is not None:",
-        f"{INDENT * 4}retry_at = min(retry_at, deadline)",
-        f'{INDENT * 3}self.log.warning("archive connection failed (%s), retrying", '
-        "type(exc).__name__)",
-        f"{INDENT * 3}while time.monotonic() < retry_at:",
-        f"{INDENT * 4}{sleeper}(max(0.0, retry_at - time.monotonic()))",
-        f"{INDENT * 2}else:",
-        f"{INDENT * 3}remaining_timeout(deadline, None)",
-        f"{INDENT * 3}return",
+        *indent(body, INDENT).splitlines(),
     ]
 
 
