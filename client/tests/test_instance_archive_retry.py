@@ -17,12 +17,12 @@ import httpx
 import pytest
 import requests
 import urllib3
-from conftest import BACKENDS, TOKEN, client_class, make_invoke
 from urllib3.util.ssl_match_hostname import CertificateError, match_hostname
 
 from contree_client import APIConnectionError, APIStatusError, RetryPolicy
 from contree_client.aiohttp import ContreeAsyncClient
 from contree_client.httpx import ContreeAsyncClient as HTTPXAsyncClient
+from tests.conftest import BACKENDS, TOKEN, client_class, make_invoke
 from tests.stub_server import ARCHIVE_CONTENT, OPERATION_UUID
 
 REQUEST_PATH = f"/v1/operations/{OPERATION_UUID}/inspect/archive?path=/etc"
