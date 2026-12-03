@@ -15,6 +15,7 @@ const spawnOperationID = "bbb4f479-77c8-47a2-a460-0d729cf70baa"
 
 func TestSpawnInstanceRequest(t *testing.T) {
 	zero := int64(0)
+	locale, empty := "C", ""
 	tests := []struct {
 		name    string
 		image   string
@@ -31,14 +32,14 @@ func TestSpawnInstanceRequest(t *testing.T) {
 			image: "tag:ubuntu:latest",
 			options: SpawnInstanceOptions{
 				Shell:      true,
-				Env:        map[string]string{"LC_ALL": "C"},
+				Env:        map[string]*string{"LC_ALL": &locale, "REMOVE": nil, "EMPTY": &empty},
 				Cwd:        "/work",
 				Timeout:    time.Minute,
 				Disposable: true,
 			},
 			body: `{
 				"command":"/bin/sh","image":"tag:ubuntu:latest",
-				"shell":true,"env":{"LC_ALL":"C"},"cwd":"/work",
+				"shell":true,"env":{"LC_ALL":"C","REMOVE":null,"EMPTY":""},"cwd":"/work",
 				"timeout":60,"disposable":true
 			}`,
 		},
@@ -82,7 +83,7 @@ func TestSpawnInstanceRequest(t *testing.T) {
 			image: "tag:ubuntu:latest",
 			options: SpawnInstanceOptions{
 				Args:            []string{},
-				Env:             map[string]string{},
+				Env:             map[string]*string{},
 				Files:           map[string]FileSpec{},
 				ResourcesLimits: &InstanceResourcesLimits{},
 				Networking:      &InstanceNetworking{},

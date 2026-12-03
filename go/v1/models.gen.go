@@ -2623,7 +2623,7 @@ type ExecSpec struct {
 	Command          string                           `json:"command"`
 	Args             Optional[[]string]               `json:"args"`
 	Shell            Optional[bool]                   `json:"shell"`
-	Env              Optional[map[string]string]      `json:"env"`
+	Env              Optional[map[string]*string]     `json:"env"`
 	Cwd              Optional[string]                 `json:"cwd"`
 	UID              Optional[int64]                  `json:"uid"`
 	GID              Optional[int64]                  `json:"gid"`
@@ -2887,7 +2887,7 @@ type InstanceSpawnRequest struct {
 	Image            string                            `json:"image"`
 	Args             Optional[[]string]                `json:"args"`
 	Shell            Optional[bool]                    `json:"shell"`
-	Env              Optional[map[string]string]       `json:"env"`
+	Env              Optional[map[string]*string]      `json:"env"`
 	PreserveEnv      Optional[bool]                    `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                    `json:"preserve_cwd"`
 	Cwd              Optional[string]                  `json:"cwd"`
@@ -3561,7 +3561,7 @@ type InstanceSpawnResponse struct {
 	Hostname         Optional[string]                     `json:"hostname"`
 	Args             Optional[[]string]                   `json:"args"`
 	Shell            Optional[bool]                       `json:"shell"`
-	Env              Optional[map[string]string]          `json:"env"`
+	Env              Optional[map[string]*string]         `json:"env"`
 	PreserveEnv      Optional[bool]                       `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                       `json:"preserve_cwd"`
 	Cwd              Optional[string]                     `json:"cwd"`
@@ -3999,7 +3999,7 @@ type OperationInstanceMetadata struct {
 	Image            string                               `json:"image"`
 	Args             Optional[[]string]                   `json:"args"`
 	Shell            Optional[bool]                       `json:"shell"`
-	Env              Optional[map[string]string]          `json:"env"`
+	Env              Optional[map[string]*string]         `json:"env"`
 	PreserveEnv      Optional[bool]                       `json:"preserve_env"`
 	PreserveCwd      Optional[bool]                       `json:"preserve_cwd"`
 	Cwd              Optional[string]                     `json:"cwd"`

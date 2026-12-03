@@ -17,13 +17,14 @@ func ExampleClient_SpawnInstance() {
 	if err := mock.Mock(contree.OpSpawnInstance, contree.InstanceSpawnResponse{UUID: contree.Some("operation-1")}); err != nil {
 		log.Fatalf("mock instance creation: %v", err)
 	}
+	locale := "C"
 	response, err := client.SpawnInstance(
 		context.Background(),
 		"wc -l < /work/data.txt",
 		"tag:ubuntu:latest",
 		contree.SpawnInstanceOptions{
 			Shell:      true,
-			Env:        map[string]string{"LC_ALL": "C"},
+			Env:        map[string]*string{"LC_ALL": &locale},
 			Cwd:        "/work",
 			Timeout:    time.Minute,
 			Disposable: true,

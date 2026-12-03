@@ -237,12 +237,17 @@ def render_type_ref(type_ref: TypeRef) -> str:
         return f"Sequence[{render_type_ref(type_ref.arguments[0])}]"
     if type_ref.kind is TypeKind.MAP:
         return f"dict[str, {render_type_ref(type_ref.arguments[0])}]"
+    if type_ref.kind is TypeKind.NULLABLE:
+        return f"{render_type_ref(type_ref.arguments[0])} | None"
     if type_ref.kind is TypeKind.UNION:
         return " | ".join(render_type_ref(item) for item in type_ref.arguments)
     raise ValueError(f"unsupported Python type kind: {type_ref.kind.name}")
 
 
 def render_parse_value(type_ref: TypeRef, expr: str) -> str:
+    if type_ref.kind is TypeKind.NULLABLE:
+        inner = render_parse_value(type_ref.arguments[0], expr)
+        return expr if inner == expr else f"({inner} if {expr} is not None else None)"
     if type_ref.kind is TypeKind.DATETIME:
         return f"parse_datetime({expr})"
     if type_ref.kind is TypeKind.MODEL:
@@ -729,6 +734,9 @@ def argument_by_name(operation: OperationDef, name: str) -> ArgumentDef:
 
 
 def render_dump_value(type_ref: TypeRef, expr: str) -> str:
+    if type_ref.kind is TypeKind.NULLABLE:
+        inner = render_dump_value(type_ref.arguments[0], expr)
+        return expr if inner == expr else f"({inner} if {expr} is not None else None)"
     if type_ref.kind is TypeKind.DATETIME:
         return f"{expr}.isoformat()"
     if type_ref.kind is TypeKind.MODEL:

@@ -141,6 +141,8 @@ def _go_type(type_ref: TypeRef) -> str:
         return "[]" + go_type(_require_argument(type_ref))
     if type_ref.kind is TypeKind.MAP:
         return "map[string]" + go_type(_require_argument(type_ref))
+    if type_ref.kind is TypeKind.NULLABLE:
+        return go_type(_require_argument(type_ref), nullable=True)
     if type_ref.kind is TypeKind.UNION:
         if is_string_integer_union(type_ref):
             return "StringOrInt64"
