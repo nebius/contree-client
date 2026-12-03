@@ -414,7 +414,10 @@ class GrepResult(ContreeModel):
     truncated: bool = field(
         metadata={
             "description": (
-                "True when max_total or the search deadline stopped the search early"
+                "True when max_total or the search deadline stopped the search early. "
+                "The per-file max_count limit does not set this flag, even when more "
+                "matching lines remain. A false value does not guarantee that all "
+                "matching lines were returned."
             ),
             "example": False,
         }
@@ -1365,7 +1368,9 @@ class ExecSpec(ContreeModel):
             "description": (
                 "Required nonempty command for a subprocess. With shell=true, use a "
                 "shell expression; otherwise, use a path to an executable. Subprocess "
-                "requests reject the keep_alive field, including false and null values."
+                "requests reject the keep_alive field, including false and null "
+                "values. NUL is rejected. Direct relative paths and relative PATH "
+                "entries resolve against the effective cwd."
             ),
             "example": "/bin/app",
         }
@@ -1374,7 +1379,10 @@ class ExecSpec(ContreeModel):
     args: list[str] | EllipsisType = field(
         default=...,
         metadata={
-            "description": "Arguments to pass to the command if shell is set to false.",
+            "description": (
+                "Arguments to pass to the command if shell is false. NUL is rejected, "
+                "including in ignored args."
+            ),
             "example": ["arg1", "arg2"],
             "default": [],
         },
@@ -1397,7 +1405,9 @@ class ExecSpec(ContreeModel):
                 "are inherited in both shell and direct execution. Omitted keys retain "
                 "their inherited values. A null value removes a variable; an empty "
                 "string keeps it present with an empty value. Omitting env or setting "
-                "the whole field to null applies no overrides."
+                "the whole field to null applies no overrides. Names must be nonempty "
+                "and contain neither '=' nor NUL; other names are accepted. Values "
+                "must not contain NUL. Invalid input returns HTTP 422 before execution."
             )
         },
     )
@@ -1408,7 +1418,11 @@ class ExecSpec(ContreeModel):
                 "Working directory. Omission or null inherits the keep-alive "
                 "instance's resolved working directory; otherwise, it uses the image "
                 "or server default. An explicit empty string selects the image or "
-                "server default even inside a keep-alive instance."
+                "server default even inside a keep-alive instance. An explicit working "
+                "directory longer than 4095 UTF-8 bytes returns HTTP 400. Invalid "
+                "directory paths or access denials under the subprocess's UID/GID "
+                "return HTTP 422 with the resolved directory and reason. Internal "
+                "filesystem errors remain HTTP 502. NUL is rejected before execution."
             ),
             "default": None,
         },
@@ -1535,7 +1549,9 @@ class InstanceSpawnRequest(ContreeModel):
                 "without a primary process, regardless of shell or an omitted or false "
                 "keep_alive flag. A nonempty command is required when args are "
                 "nonempty. Whitespace counts as a nonempty command. Stored metadata "
-                "and responses normalize an omitted or null command to an empty string."
+                "and responses normalize an omitted or null command to an empty "
+                "string. NUL is rejected. Direct relative paths and relative PATH "
+                "entries resolve against the effective cwd."
             ),
             "example": "/bin/app",
             "default": "",
@@ -1578,7 +1594,8 @@ class InstanceSpawnRequest(ContreeModel):
             "description": (
                 "Arguments to pass to the command if shell is false. Omitted or null "
                 "args normalize to an empty list. Nonempty args require a nonempty "
-                "command and cannot be combined with keep_alive=true."
+                "command and cannot be combined with keep_alive=true. NUL is rejected, "
+                "including in ignored args."
             ),
             "example": ["arg1", "arg2"],
             "default": [],
@@ -1605,7 +1622,10 @@ class InstanceSpawnRequest(ContreeModel):
                 "are inherited in both shell and direct execution. Omitted keys retain "
                 "their inherited values. A null value removes a variable; an empty "
                 "string keeps it present with an empty value. Omitting env or setting "
-                "the whole field to null applies no overrides."
+                "the whole field to null applies no overrides. Names must be nonempty "
+                "and contain neither '=' nor NUL; other names are accepted. Values "
+                "must not contain NUL. Invalid input returns HTTP 422 before metadata "
+                "is saved."
             ),
             "example": {"KEY1": "value1", "KEY2": "value2"},
         },
@@ -1647,9 +1667,9 @@ class InstanceSpawnRequest(ContreeModel):
             "description": (
                 "Path to the working directory, must be absolute or a special value "
                 "the empty string. It means the default working directory of the image "
-                "or server default will be used. If field is omitted it will be set to "
-                "the empty string. The directory will be created automatically if it "
-                "does not exist."
+                "or server default will be used. NUL is rejected before metadata is "
+                "saved. If field is omitted it will be set to the empty string. The "
+                "directory will be created automatically if it does not exist."
             ),
             "example": "/app",
             "default": "",
@@ -2103,7 +2123,9 @@ class OperationInstanceMetadata(ContreeModel):
                 "without a primary process, regardless of shell or an omitted or false "
                 "keep_alive flag. A nonempty command is required when args are "
                 "nonempty. Whitespace counts as a nonempty command. Stored metadata "
-                "and responses normalize an omitted or null command to an empty string."
+                "and responses normalize an omitted or null command to an empty "
+                "string. NUL is rejected. Direct relative paths and relative PATH "
+                "entries resolve against the effective cwd."
             ),
             "example": "/bin/app",
             "default": "",
@@ -2146,7 +2168,8 @@ class OperationInstanceMetadata(ContreeModel):
             "description": (
                 "Arguments to pass to the command if shell is false. Omitted or null "
                 "args normalize to an empty list. Nonempty args require a nonempty "
-                "command and cannot be combined with keep_alive=true."
+                "command and cannot be combined with keep_alive=true. NUL is rejected, "
+                "including in ignored args."
             ),
             "example": ["arg1", "arg2"],
             "default": [],
@@ -2173,7 +2196,10 @@ class OperationInstanceMetadata(ContreeModel):
                 "are inherited in both shell and direct execution. Omitted keys retain "
                 "their inherited values. A null value removes a variable; an empty "
                 "string keeps it present with an empty value. Omitting env or setting "
-                "the whole field to null applies no overrides."
+                "the whole field to null applies no overrides. Names must be nonempty "
+                "and contain neither '=' nor NUL; other names are accepted. Values "
+                "must not contain NUL. Invalid input returns HTTP 422 before metadata "
+                "is saved."
             ),
             "example": {"KEY1": "value1", "KEY2": "value2"},
         },
@@ -2215,9 +2241,9 @@ class OperationInstanceMetadata(ContreeModel):
             "description": (
                 "Path to the working directory, must be absolute or a special value "
                 "the empty string. It means the default working directory of the image "
-                "or server default will be used. If field is omitted it will be set to "
-                "the empty string. The directory will be created automatically if it "
-                "does not exist."
+                "or server default will be used. NUL is rejected before metadata is "
+                "saved. If field is omitted it will be set to the empty string. The "
+                "directory will be created automatically if it does not exist."
             ),
             "example": "/app",
             "default": "",

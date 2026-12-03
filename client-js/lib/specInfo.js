@@ -5,4 +5,4 @@ export const DEFAULT_BASE_URL = "https://api.tokenfactory.nebius.com/sandboxes";
 // sha256 of the exact OpenAPI document this package was built
 // from - the build input provenance
 export const SPEC_SHA256 =
-  "a204733b148c6df576f6c5e6904f438860fac88160d205ce9e7fe15e0459e825";
+  "7addddd69d6a967b954f7d3895f3002d655c15b45a9d76d81b333d3def5b32c6";
