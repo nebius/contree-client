@@ -6,7 +6,7 @@ import asyncio
 import logging
 import ssl
 from collections.abc import AsyncGenerator, Iterator
-from contextlib import contextmanager
+from contextlib import AsyncExitStack, contextmanager
 
 import httpx
 
@@ -17,6 +17,7 @@ from .runtime import (
     RequestSpec,
     ResponseData,
     RetryPolicy,
+    _await_archive_transport,
     async_request_content,
     error_for_response,
     library_version,
@@ -260,14 +261,27 @@ class ContreeAsyncClient(base.ContreeAsyncClient):
                 if spec.accept == "text/event-stream"
                 else self.timeout,
             )
-            async with self._client.stream(
+            stream = self._client.stream(
                 spec.method,
                 url,
                 content=async_request_content(spec.body),
                 headers=list(self.build_headers(spec)),
                 timeout=httpx.Timeout(timeout, read=read_timeout),
                 follow_redirects=False,
-            ) as response:
+            )
+            wait_for = (
+                _await_archive_transport if spec._instance_archive else asyncio.wait_for
+            )
+            async with AsyncExitStack() as stack:
+                if spec._instance_archive and spec.deadline is not None:
+                    # The native read timeout applies to each read. A peer can
+                    # keep it alive by sending fragments of an incomplete header.
+                    timeout = remaining_timeout(spec.deadline, None)
+                    response = await _await_archive_transport(
+                        stack.enter_async_context(stream), timeout
+                    )
+                else:
+                    response = await stack.enter_async_context(stream)
                 self.log.debug(
                     "%s %s -> %d (stream)",
                     spec.method,
@@ -283,10 +297,8 @@ class ContreeAsyncClient(base.ContreeAsyncClient):
                         normalize_errors(),
                     ):
                         try:
-                            body = await asyncio.wait_for(
-                                response.aread(),
-                                timeout=remaining_timeout(spec.deadline, None),
-                            )
+                            timeout = remaining_timeout(spec.deadline, None)
+                            body = await wait_for(response.aread(), timeout)
                         except asyncio.TimeoutError as exc:
                             raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc
                         raise error_for_response(
@@ -303,9 +315,7 @@ class ContreeAsyncClient(base.ContreeAsyncClient):
                         if timeout is None:
                             chunk = await anext(source)
                         else:
-                            chunk = await asyncio.wait_for(
-                                anext(source), timeout=timeout
-                            )
+                            chunk = await wait_for(anext(source), timeout)
                     except StopAsyncIteration:
                         return
                     except asyncio.TimeoutError as exc:

@@ -26,6 +26,7 @@ from .runtime import (
 )
 from .spec_info import DEFAULT_BASE_URL
 from .types import logger
+from .urllib3 import _is_fingerprint_verification_error
 
 
 @contextmanager
@@ -55,7 +56,12 @@ def normalize_errors() -> Iterator[None]:
         timed_out = isinstance(
             exc, (requests.exceptions.Timeout, urllib3.exceptions.TimeoutError)
         ) or isinstance(reason, urllib3.exceptions.ReadTimeoutError)
-        raise APIConnectionError(str(exc), timed_out=timed_out) from exc
+        error = APIConnectionError(str(exc), timed_out=timed_out)
+        if isinstance(
+            exc, requests.exceptions.SSLError
+        ) and _is_fingerprint_verification_error(reason):
+            error._certificate_verification_failed = True
+        raise error from exc
 
 
 class SSLContextAdapter(requests.adapters.HTTPAdapter):

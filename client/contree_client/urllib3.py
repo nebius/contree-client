@@ -25,6 +25,23 @@ from .spec_info import DEFAULT_BASE_URL
 from .types import logger
 
 
+def _is_fingerprint_verification_error(reason: object) -> bool:
+    if isinstance(reason, urllib3.exceptions.MaxRetryError):
+        reason = reason.reason
+    # urllib3 reports these pin failures with a generic SSLError.
+    return (
+        isinstance(reason, urllib3.exceptions.SSLError)
+        and len(reason.args) == 1
+        and isinstance(reason.args[0], str)
+        and reason.args[0].startswith(
+            (
+                'Fingerprints did not match. Expected "',
+                "Fingerprint of invalid length: ",
+            )
+        )
+    )
+
+
 @contextmanager
 def normalize_errors() -> Iterator[None]:
     """Normalize transport failures for buffered and streaming requests."""
@@ -46,7 +63,10 @@ def normalize_errors() -> Iterator[None]:
         timed_out = isinstance(
             reason, urllib3.exceptions.TimeoutError
         ) and not isinstance(reason, urllib3.exceptions.NewConnectionError)
-        raise APIConnectionError(str(exc), timed_out=timed_out) from exc
+        error = APIConnectionError(str(exc), timed_out=timed_out)
+        if _is_fingerprint_verification_error(reason):
+            error._certificate_verification_failed = True
+        raise error from exc
 
 
 class ContreeClient(base.ContreeSyncClient):

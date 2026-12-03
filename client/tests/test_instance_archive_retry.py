@@ -5,16 +5,22 @@ from __future__ import annotations
 import asyncio
 import gzip
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import aclosing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import aiohttp
+import httpx
 import pytest
+import requests
+import urllib3
 from conftest import BACKENDS, TOKEN, client_class, make_invoke
 
 from contree_client import APIConnectionError, APIStatusError, RetryPolicy
 from contree_client.aiohttp import ContreeAsyncClient
+from contree_client.httpx import ContreeAsyncClient as HTTPXAsyncClient
 from tests.stub_server import ARCHIVE_CONTENT, OPERATION_UUID
 
 REQUEST_PATH = f"/v1/operations/{OPERATION_UUID}/inspect/archive?path=/etc"
@@ -137,16 +143,23 @@ def test_instance_archive_status_is_terminal(
     assert archive_server.requests == [("GET", REQUEST_PATH, None)]
 
 
-def test_instance_archive_retries_aiohttp_connector_abort(
+@pytest.mark.parametrize("pin_mismatch", (False, True))
+def test_instance_archive_aiohttp_connector_failure(
     archive_server: ArchiveServer,
+    pin_mismatch: bool,
 ) -> None:
     archive_server.failures = 0
+    mismatch = aiohttp.ServerFingerprintMismatch(
+        bytes(32), b"\x01" * 32, "127.0.0.1", 443
+    )
 
-    class AbortingConnector(aiohttp.TCPConnector):
+    class FailingConnector(aiohttp.TCPConnector):
         attempts = 0
 
         async def connect(self, req: Any, traces: Any, timeout: Any) -> Any:
             self.attempts += 1
+            if pin_mismatch:
+                raise mismatch
             if self.attempts == 1:
                 raise aiohttp.ClientConnectorError(
                     req.connection_key, ConnectionAbortedError("TLS handshake aborted")
@@ -154,7 +167,7 @@ def test_instance_archive_retries_aiohttp_connector_abort(
             return await super().connect(req, traces, timeout)
 
     async def consume() -> None:
-        connector = AbortingConnector()
+        connector = FailingConnector()
         async with (
             aiohttp.ClientSession(connector=connector) as session,
             ContreeAsyncClient(
@@ -164,17 +177,153 @@ def test_instance_archive_retries_aiohttp_connector_abort(
                 aiohttp_session=session,
             ) as client,
         ):
-            chunks = [
-                chunk
-                async for chunk in client.inspect_instance_archive(
-                    OPERATION_UUID, "/etc"
+            source = client.inspect_instance_archive(OPERATION_UUID, "/etc")
+            if pin_mismatch:
+                with pytest.raises(APIConnectionError) as caught:
+                    await anext(source)
+                assert caught.value.__cause__ is mismatch
+                assert connector.attempts == 1
+            else:
+                assert (
+                    b"".join([chunk async for chunk in source])
+                    == archive_server.archive
                 )
-            ]
-        assert connector.attempts == 2
-        assert b"".join(chunks) == archive_server.archive
+                assert connector.attempts == 2
 
     asyncio.run(consume())
-    assert archive_server.requests == [("GET", REQUEST_PATH, None)]
+    assert archive_server.requests == (
+        [] if pin_mismatch else [("GET", REQUEST_PATH, None)]
+    )
+
+
+@pytest.mark.parametrize("backend", ("urllib3", "requests"))
+@pytest.mark.parametrize("pin", ("00" * 32, "00"), ids=("mismatch", "invalid-length"))
+def test_instance_archive_invalid_fingerprint_is_terminal(
+    backend: str, pin: str
+) -> None:
+    with pytest.raises(urllib3.exceptions.SSLError) as mismatch:
+        urllib3.util.assert_fingerprint(b"peer certificate", pin)
+    wrapped = requests.exceptions.SSLError(
+        urllib3.exceptions.MaxRetryError(None, REQUEST_PATH, mismatch.value)
+    )
+    attempts = 0
+
+    class Pool(urllib3.PoolManager):
+        def request(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal attempts
+            attempts += 1
+            raise mismatch.value
+
+    class PinningAdapter(requests.adapters.HTTPAdapter):
+        def send(self, *args: Any, **kwargs: Any) -> Any:
+            nonlocal attempts
+            attempts += 1
+            raise wrapped
+
+    with requests.Session() as session, Pool() as pool:
+        session.mount("https://", PinningAdapter())
+        backend_options = (
+            {"requests_session": session}
+            if backend == "requests"
+            else {"urllib3_pool_manager": pool}
+        )
+        with (
+            client_class(backend)(
+                TOKEN,
+                base_url="https://example.test",
+                retry=RetryPolicy(delays=(0,), max_attempts=3),
+                **backend_options,
+            ) as client,
+            pytest.raises(APIConnectionError) as caught,
+        ):
+            next(client.inspect_instance_archive(OPERATION_UUID, "/etc"))
+
+    assert attempts == 1
+    assert caught.value.__cause__ is (
+        wrapped if backend == "requests" else mismatch.value
+    )
+
+
+def test_instance_archive_httpx_deadline_cancels_pending_response_open() -> None:
+    async def consume() -> None:
+        attempts = 0
+        cancelled = asyncio.Event()
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal attempts
+            attempts += 1
+            try:
+                return await asyncio.Future[httpx.Response]()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport,
+            HTTPXAsyncClient(
+                TOKEN,
+                base_url="http://example.test",
+                retry=RetryPolicy(delays=(0,), max_attempts=3),
+                httpx_client=transport,
+            ) as client,
+        ):
+            source = client.inspect_instance_archive(
+                OPERATION_UUID, "/etc", deadline=time.monotonic() + 0.25
+            )
+            with pytest.raises(TimeoutError, match="request deadline exceeded"):
+                await anext(source)
+
+        assert attempts == 1
+        assert cancelled.is_set()
+
+    asyncio.run(asyncio.wait_for(consume(), timeout=5))
+
+
+@pytest.mark.parametrize("cancel_at", ("headers", "body"))
+def test_instance_archive_httpx_preserves_cancellation_on_completion(
+    cancel_at: str,
+) -> None:
+    async def scenario() -> None:
+        attempts = 0
+        closed = asyncio.Event()
+
+        async def consume() -> bytes:
+            caller = asyncio.current_task()
+            assert caller is not None
+
+            class ResponseStream(httpx.AsyncByteStream):
+                async def __aiter__(self) -> AsyncIterator[bytes]:
+                    if cancel_at == "body":
+                        caller.cancel()
+                    yield b"body"
+
+                async def aclose(self) -> None:
+                    closed.set()
+
+            async def handler(request: httpx.Request) -> httpx.Response:
+                nonlocal attempts
+                attempts += 1
+                if cancel_at == "headers":
+                    caller.cancel()
+                return httpx.Response(200, stream=ResponseStream())
+
+            async with (
+                httpx.AsyncClient(transport=httpx.MockTransport(handler)) as transport,
+                HTTPXAsyncClient(TOKEN, httpx_client=transport) as client,
+                aclosing(
+                    client.inspect_instance_archive(
+                        OPERATION_UUID, "/etc", deadline=time.monotonic() + 5
+                    )
+                ) as source,
+            ):
+                return await anext(source)
+
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.create_task(consume())
+        assert closed.is_set()
+        assert attempts == 1
+
+    asyncio.run(scenario())
 
 
 @pytest.mark.parametrize("backend", ("http", "aiohttp"))

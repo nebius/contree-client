@@ -10,7 +10,14 @@ import math
 import re
 import ssl
 import zlib
-from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -63,6 +70,7 @@ REQUEST_DEADLINE_MESSAGE = "request deadline exceeded"
 
 
 IteratorItem = TypeVar("IteratorItem")
+TransportResult = TypeVar("TransportResult")
 
 
 @contextmanager
@@ -95,6 +103,27 @@ def remaining_timeout(
     if maximum is None:
         return remaining
     return min(remaining, maximum)
+
+
+async def _await_archive_transport(
+    awaitable: Awaitable[TransportResult], timeout: float | None
+) -> TransportResult:
+    if timeout is None:
+        return await awaitable
+    # On Python 3.10, wait_for can lose caller cancellation if the child
+    # finishes at the same time. Drain the child on every exit.
+    operation = asyncio.ensure_future(awaitable)
+    try:
+        done, _ = await asyncio.wait((operation,), timeout=timeout)
+        if not done:
+            raise TimeoutError(REQUEST_DEADLINE_MESSAGE)
+        return operation.result()
+    finally:
+        if not operation.done():
+            operation.cancel()
+            await asyncio.gather(operation, return_exceptions=True)
+        elif not operation.cancelled():
+            operation.exception()
 
 
 def redact_json(value: Any) -> Any:
@@ -318,7 +347,9 @@ def is_certificate_verification_error(error: APIConnectionError) -> bool:
         if id(exc) in seen:
             continue
         seen.add(id(exc))
-        if isinstance(exc, ssl.SSLCertVerificationError):
+        if isinstance(exc, ssl.SSLCertVerificationError) or (
+            isinstance(exc, APIConnectionError) and exc._certificate_verification_failed
+        ):
             return True
         if exc.__cause__ is not None:
             pending.append(exc.__cause__)
