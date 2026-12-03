@@ -20,6 +20,7 @@ from collections.abc import AsyncGenerator, Iterable, Iterator, Sequence
 from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
+from random import uniform
 from types import EllipsisType, TracebackType
 from typing import IO, Any, Literal, TypeVar
 from urllib.parse import urlsplit
@@ -73,9 +74,11 @@ from .runtime import (
     decode_event_frame,
     encode_query,
     file_sha256,
+    is_certificate_verification_error,
     is_uuid,
     logger,
     package_version,
+    remaining_timeout,
     retry_generator,
     rewind_body,
 )
@@ -2333,7 +2336,12 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         return operations.parse_inspect_instance_list(response)
 
     def inspect_instance_archive(
-        self, operation_uuid: str, path: str, *, compressed: bool = False
+        self,
+        operation_uuid: str,
+        path: str,
+        *,
+        compressed: bool = False,
+        deadline: float | None = None,
     ) -> Iterator[bytes]:
         """Download a file or a directory from running instance as tar archive.
 
@@ -2362,15 +2370,52 @@ class ContreeSyncClient(ContreeClientBase, ABC):
             compressed: disable transparent decompression: the body is
                 yielded exactly as served - a tar.gz stream when the server
                 compresses the response, a plain tar otherwise.
+            deadline: absolute time.monotonic() deadline for all attempts
+                and backoff. Checked whenever iteration resumes.
         """
         spec = operations.build_inspect_instance_archive(
             operation_uuid=operation_uuid, path=path
         )
-        self.log_request(spec)
-        source = self.stream(spec, auto_decompress=not compressed)
-        for chunk in source:
-            self.log.debug("stream chunk: %d bytes", len(chunk))
-            yield chunk
+        spec.deadline = deadline
+        spec._instance_archive = True
+        policy = self.retry
+        max_attempts = policy.max_attempts if policy is not None else 1
+        delays = retry_generator(policy.delays) if policy is not None else iter(())
+        attempt = 0
+        delivered = False
+        while True:
+            remaining_timeout(deadline, None)
+            attempt += 1
+            self.log_request(spec)
+            try:
+                with closing_iterator(
+                    self.stream(spec, auto_decompress=not compressed)
+                ) as source:
+                    for chunk in source:
+                        remaining_timeout(deadline, None)
+                        delivered = delivered or bool(chunk)
+                        self.log.debug("stream chunk: %d bytes", len(chunk))
+                        yield chunk
+                        remaining_timeout(deadline, None)
+            except APIConnectionError as exc:
+                if is_certificate_verification_error(exc):
+                    raise
+                if deadline_due(deadline):
+                    raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc
+                if delivered or (max_attempts is not None and attempt >= max_attempts):
+                    raise
+                delay = next(delays) * uniform(0.8, 1.2)
+                retry_at = time.monotonic() + delay
+                if deadline is not None:
+                    retry_at = min(retry_at, deadline)
+                self.log.warning(
+                    "archive connection failed (%s), retrying", type(exc).__name__
+                )
+                while time.monotonic() < retry_at:
+                    time.sleep(max(0.0, retry_at - time.monotonic()))
+            else:
+                remaining_timeout(deadline, None)
+                return
 
     def check_instance_archive(self, operation_uuid: str, path: str) -> bool:
         """Check if a path can be archived from running instance.
@@ -4867,7 +4912,12 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         return operations.parse_inspect_instance_list(response)
 
     async def inspect_instance_archive(
-        self, operation_uuid: str, path: str, *, compressed: bool = False
+        self,
+        operation_uuid: str,
+        path: str,
+        *,
+        compressed: bool = False,
+        deadline: float | None = None,
     ) -> AsyncGenerator[bytes, None]:
         """Download a file or a directory from running instance as tar archive.
 
@@ -4896,17 +4946,52 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
             compressed: disable transparent decompression: the body is
                 yielded exactly as served - a tar.gz stream when the server
                 compresses the response, a plain tar otherwise.
+            deadline: absolute time.monotonic() deadline for all attempts
+                and backoff. Checked whenever iteration resumes.
         """
         spec = operations.build_inspect_instance_archive(
             operation_uuid=operation_uuid, path=path
         )
-        self.log_request(spec)
-        async with aclosing(
-            self.stream(spec, auto_decompress=not compressed)
-        ) as source:
-            async for chunk in source:
-                self.log.debug("stream chunk: %d bytes", len(chunk))
-                yield chunk
+        spec.deadline = deadline
+        spec._instance_archive = True
+        policy = self.retry
+        max_attempts = policy.max_attempts if policy is not None else 1
+        delays = retry_generator(policy.delays) if policy is not None else iter(())
+        attempt = 0
+        delivered = False
+        while True:
+            remaining_timeout(deadline, None)
+            attempt += 1
+            self.log_request(spec)
+            try:
+                async with aclosing(
+                    self.stream(spec, auto_decompress=not compressed)
+                ) as source:
+                    async for chunk in source:
+                        remaining_timeout(deadline, None)
+                        delivered = delivered or bool(chunk)
+                        self.log.debug("stream chunk: %d bytes", len(chunk))
+                        yield chunk
+                        remaining_timeout(deadline, None)
+            except APIConnectionError as exc:
+                if is_certificate_verification_error(exc):
+                    raise
+                if deadline_due(deadline):
+                    raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc
+                if delivered or (max_attempts is not None and attempt >= max_attempts):
+                    raise
+                delay = next(delays) * uniform(0.8, 1.2)
+                retry_at = time.monotonic() + delay
+                if deadline is not None:
+                    retry_at = min(retry_at, deadline)
+                self.log.warning(
+                    "archive connection failed (%s), retrying", type(exc).__name__
+                )
+                while time.monotonic() < retry_at:
+                    await asyncio.sleep(max(0.0, retry_at - time.monotonic()))
+            else:
+                remaining_timeout(deadline, None)
+                return
 
     async def check_instance_archive(self, operation_uuid: str, path: str) -> bool:
         """Check if a path can be archived from running instance.

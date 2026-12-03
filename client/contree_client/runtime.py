@@ -8,6 +8,7 @@ import json
 import logging
 import math
 import re
+import ssl
 import zlib
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -200,6 +201,8 @@ class RequestSpec:
     # SSE read inactivity limit. Any incoming data, including ping frames,
     # renews this budget. None disables it; deadline still bounds the stream.
     read_timeout: float | None = None
+    # The archive iterator owns retries and needs detectable premature EOF.
+    _instance_archive: bool = False
 
 
 @dataclass
@@ -306,13 +309,34 @@ def retry_generator(delays: tuple[float, ...] = RETRY_DELAYS) -> Iterator[float]
     return generator()
 
 
+def is_certificate_verification_error(error: APIConnectionError) -> bool:
+    """Find a certificate failure inside the transport's exception wrappers."""
+    pending: list[BaseException] = [error]
+    seen: set[int] = set()
+    while pending:
+        exc = pending.pop()
+        if id(exc) in seen:
+            continue
+        seen.add(id(exc))
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return True
+        if exc.__cause__ is not None:
+            pending.append(exc.__cause__)
+        elif not exc.__suppress_context__ and exc.__context__ is not None:
+            pending.append(exc.__context__)
+        # urllib3 and requests also pass nested exceptions as arguments.
+        pending.extend(arg for arg in exc.args if isinstance(arg, BaseException))
+    return False
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Opt-in retries for buffered request failures.
+    """Opt-in retries for buffered requests and instance archive downloads.
 
     Retries ``APIConnectionError`` and the configured HTTP statuses.
-    ``server_errors`` extends this to every 5xx status. SSE consumers
-    handle stream reconnection separately.
+    ``server_errors`` extends this to every 5xx status for buffered requests.
+    Instance archive downloads retry transient failures before the first byte.
+    SSE consumers handle stream reconnection separately.
     """
 
     # 425 (Too Early) and 429 (Too Many Requests) are a backend

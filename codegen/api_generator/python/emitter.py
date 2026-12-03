@@ -1057,6 +1057,7 @@ from collections.abc import AsyncGenerator, Iterable, Iterator, Sequence
 from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
+from random import uniform
 from types import EllipsisType, TracebackType
 from typing import IO, Any, Literal, TypeVar
 from urllib.parse import urlsplit
@@ -1083,9 +1084,11 @@ from .runtime import (
     decode_event_frame,
     encode_query,
     file_sha256,
+    is_certificate_verification_error,
     is_uuid,
     logger,
     package_version,
+    remaining_timeout,
     retry_generator,
     rewind_body,
 )
@@ -2232,6 +2235,73 @@ def emit_stream_only_method(operation: OperationDef, async_mode: bool) -> list[s
     return lines
 
 
+def emit_instance_archive_method(
+    operation: OperationDef, async_mode: bool
+) -> list[str]:
+    prefix = "async " if async_mode else ""
+    iterator = "AsyncGenerator[bytes, None]" if async_mode else "Iterator[bytes]"
+    close = "async with aclosing" if async_mode else "with closing_iterator"
+    sleeper = "await asyncio.sleep" if async_mode else "time.sleep"
+    return [
+        f"{prefix}def {operation.name}({method_signature(operation)}, *, "
+        f"compressed: bool = False, deadline: float | None = None) -> {iterator}:",
+        *op_docstring(
+            operation,
+            extra_entries=[
+                ("compressed", COMPRESSED_ARG_DOC),
+                (
+                    "deadline",
+                    "absolute time.monotonic() deadline for all attempts and backoff. "
+                    "Checked whenever iteration resumes.",
+                ),
+            ],
+        ),
+        f"{INDENT}spec = operations.build_{operation.name}("
+        f"{render_passthrough(operation)})",
+        f"{INDENT}spec.deadline = deadline",
+        f"{INDENT}spec._instance_archive = True",
+        f"{INDENT}policy = self.retry",
+        f"{INDENT}max_attempts = policy.max_attempts if policy is not None else 1",
+        f"{INDENT}delays = retry_generator(policy.delays) "
+        "if policy is not None else iter(())",
+        f"{INDENT}attempt = 0",
+        f"{INDENT}delivered = False",
+        f"{INDENT}while True:",
+        f"{INDENT * 2}remaining_timeout(deadline, None)",
+        f"{INDENT * 2}attempt += 1",
+        f"{INDENT * 2}self.log_request(spec)",
+        f"{INDENT * 2}try:",
+        f"{INDENT * 3}{close}("
+        "self.stream(spec, auto_decompress=not compressed)) as source:",
+        f"{INDENT * 4}{prefix}for chunk in source:",
+        f"{INDENT * 5}remaining_timeout(deadline, None)",
+        f"{INDENT * 5}delivered = delivered or bool(chunk)",
+        f'{INDENT * 5}self.log.debug("stream chunk: %d bytes", len(chunk))',
+        f"{INDENT * 5}yield chunk",
+        f"{INDENT * 5}remaining_timeout(deadline, None)",
+        f"{INDENT * 2}except APIConnectionError as exc:",
+        f"{INDENT * 3}if is_certificate_verification_error(exc):",
+        f"{INDENT * 4}raise",
+        f"{INDENT * 3}if deadline_due(deadline):",
+        f"{INDENT * 4}raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc",
+        f"{INDENT * 3}if delivered or (",
+        f"{INDENT * 4}max_attempts is not None and attempt >= max_attempts",
+        f"{INDENT * 3}):",
+        f"{INDENT * 4}raise",
+        f"{INDENT * 3}delay = next(delays) * uniform(0.8, 1.2)",
+        f"{INDENT * 3}retry_at = time.monotonic() + delay",
+        f"{INDENT * 3}if deadline is not None:",
+        f"{INDENT * 4}retry_at = min(retry_at, deadline)",
+        f'{INDENT * 3}self.log.warning("archive connection failed (%s), retrying", '
+        "type(exc).__name__)",
+        f"{INDENT * 3}while time.monotonic() < retry_at:",
+        f"{INDENT * 4}{sleeper}(max(0.0, retry_at - time.monotonic()))",
+        f"{INDENT * 2}else:",
+        f"{INDENT * 3}remaining_timeout(deadline, None)",
+        f"{INDENT * 3}return",
+    ]
+
+
 def emit_sse_method(operation: OperationDef, async_mode: bool) -> list[str]:
     prefix = "async " if async_mode else ""
     event_type = operation.response.type
@@ -2434,6 +2504,8 @@ def emit_api_methods(ir: SpecIR, async_mode: bool) -> list[str]:
     for operation in ir.operations:
         if operation.response.mode is ResponseMode.SSE:
             lines = emit_sse_method(operation, async_mode)
+        elif operation.name == "inspect_instance_archive":
+            lines = emit_instance_archive_method(operation, async_mode)
         elif operation.response.mode is ResponseMode.BYTE_STREAM:
             lines = emit_stream_only_method(operation, async_mode)
         else:
