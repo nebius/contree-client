@@ -60,10 +60,11 @@ def test_expected_operations_present(ir: SpecIR) -> None:
     } <= names
 
 
-def test_redirect_operations_skipped(ir: SpecIR) -> None:
+def test_redirect_and_websocket_operations_skipped(ir: SpecIR) -> None:
     names = {op.name for op in ir.operations}
     assert "inspect_redirect" not in names
     assert "inspect_image_redirect" not in names
+    assert "operation_attach" not in names
 
 
 def test_sse_operation(ir: SpecIR) -> None:
@@ -170,6 +171,19 @@ def test_subprocess_create_returns_spid(ir: SpecIR) -> None:
     assert op.response.mode is ResponseMode.JSON
     assert op.response.type == TypeRef(TypeKind.INTEGER)
     assert op.response.json_path == ("spid",)
+
+
+@pytest.mark.parametrize(
+    "model_name", ["NetworkPolicy", "NetworkPolicyListItemSummary"]
+)
+def test_network_policy_response_fields(ir: SpecIR, model_name: str) -> None:
+    model = next(model for model in ir.models if model.name == model_name)
+    fields = {field.name: field for field in model.fields}
+
+    assert fields["cidrs"].required
+    assert fields["domains"].required
+    assert not fields["sni"].required
+    assert not fields["sni"].nullable
 
 
 def test_network_policy_tag_list_preserves_envelope(ir: SpecIR) -> None:

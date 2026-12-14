@@ -224,7 +224,7 @@ def test_domain_network_policy_roundtrip(
         "create_network_policy", domains=[models.NetworkPolicyDomainRule(**rule)]
     )
     try:
-        expected = {"uuid": created.uuid, "cidrs": [], "domains": [rule]}
+        expected = {"uuid": created.uuid, "cidrs": [], "domains": [rule], "sni": []}
         assert created.to_dict() == expected
         assert isinstance(created.domains[0], models.NetworkPolicyDomainRule)
 
@@ -233,6 +233,73 @@ def test_domain_network_policy_roundtrip(
         assert isinstance(fetched.domains[0], models.NetworkPolicyDomainRule)
     finally:
         live("delete_network_policy", str(created.uuid))
+
+
+def test_sni_network_policy_roundtrip(
+    live: Invoke,
+    models: ModuleType,
+    permissions: dict[str, bool],
+) -> None:
+    if not permissions.get("network_policy"):
+        pytest.skip("token lacks network_policy permission")
+
+    rule = models.NetworkPolicySNIRule(
+        domain=f"client-{uuid.uuid4().hex}.example.invalid"
+    )
+    created = live("create_network_policy", sni=[rule])
+    try:
+        assert created.sni == [rule]
+        assert created.cidrs == []
+        assert created.domains == []
+
+        fetched = live("get_network_policy", created.uuid)
+        assert fetched == created
+    finally:
+        live("delete_network_policy", created.uuid)
+
+
+def test_sni_effective_policy(
+    sync_client: Any,
+    models: ModuleType,
+    permissions: dict[str, bool],
+) -> None:
+    if not permissions.get("network_policy"):
+        pytest.skip("token lacks network_policy permission")
+    if not (permissions.get("spawn_disposable") or permissions.get("spawn")):
+        pytest.skip("token lacks spawn permissions")
+
+    rule = models.NetworkPolicySNIRule(
+        domain=f"client-{uuid.uuid4().hex}.example.invalid"
+    )
+    policy = sync_client.create_network_policy(sni=[rule])
+    try:
+        offset = 0
+        while True:
+            page = sync_client.list_network_policies(limit=1000, offset=offset)
+            counts = {item.uuid: item.summary.sni for item in page.policies}
+            if policy.uuid in counts:
+                assert counts[policy.uuid] == 1
+                break
+            if len(page.policies) < 1000:
+                pytest.fail(f"created policy {policy.uuid} missing from listing")
+            offset += len(page.policies)
+
+        spawned = sync_client.spawn_instance(
+            command="true",
+            shell=True,
+            # Let spawn resolve the tag. Image inspection requires full spawn access.
+            image="tag:alpine:latest",
+            disposable=True,
+            timeout=30,
+            networking=models.InstanceNetworking(enabled=True, policy=[policy.uuid]),
+        )
+        operation = wait_terminal(sync_client, models, spawned.uuid)
+        assert operation.status is models.OperationStatus.SUCCESS, operation.error
+        for instance in (spawned, operation.metadata):
+            assert instance.networking.policy == [policy.uuid]
+            assert instance.networking.effective_policy.sni == [rule]
+    finally:
+        sync_client.delete_network_policy(policy.uuid)
 
 
 def test_network_policy_allows_https_blocks_http(
@@ -261,6 +328,7 @@ def test_network_policy_allows_https_blocks_http(
         assert spawned.networking.effective_policy.to_dict() == {
             "cidrs": [{"cidr": "1.1.1.1/32", "proto": "tcp", "ports": [443]}],
             "domains": [],
+            "sni": [],
         }
         operation = live("wait_operation", operation_id, timeout=90)
         assert operation.status is models.OperationStatus.SUCCESS, operation.to_dict()

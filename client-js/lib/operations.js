@@ -75,10 +75,14 @@ export function parseListNetworkPolicies(response) {
 
 /** Build the request for `POST /network/policies`. */
 export function buildCreateNetworkPolicy(options = {}) {
-  validateOptions(options, ["cidrs", "domains"]);
-  const { cidrs, domains } = options;
+  validateOptions(options, ["cidrs", "domains", "sni"]);
+  const { cidrs, domains, sni } = options;
 
-  const payload = new NetworkPolicyCreateRequest({ cidrs, domains }).toWire();
+  const payload = new NetworkPolicyCreateRequest({
+    cidrs,
+    domains,
+    sni,
+  }).toWire();
   return {
     method: "POST",
     path: `/network/policies`,
@@ -419,6 +423,8 @@ export function buildSpawnInstance(image, options = {}) {
     "command",
     "keepAlive",
     "disposable",
+    "swap",
+    "swapRatio",
     "hostname",
     "args",
     "shell",
@@ -439,6 +445,8 @@ export function buildSpawnInstance(image, options = {}) {
     command,
     keepAlive,
     disposable,
+    swap,
+    swapRatio,
     hostname,
     args,
     shell,
@@ -461,6 +469,8 @@ export function buildSpawnInstance(image, options = {}) {
     command,
     keepAlive,
     disposable,
+    swap,
+    swapRatio,
     hostname,
     args,
     shell,

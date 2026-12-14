@@ -94,6 +94,7 @@ def test_go_name_preserves_common_initialisms() -> None:
         "http_uri": "HTTPURI",
         "https_server": "HTTPSServer",
         "json_value": "JSONValue",
+        "NetworkPolicySNIRule": "NetworkPolicySNIRule",
         "sse_event": "SSEEvent",
         "sha256": "SHA256",
         "uid_gid_ip_cpu_vm": "UIDGIDIPCPUVM",

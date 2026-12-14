@@ -64,6 +64,7 @@ func (c *Client) ListNetworkPolicies(
 type CreateNetworkPolicyOptions struct {
 	Cidrs   Optional[[]NetworkPolicyCidrRule]
 	Domains Optional[[]NetworkPolicyDomainRule]
+	SNI     Optional[[]NetworkPolicySNIRule]
 }
 
 func buildCreateNetworkPolicy(
@@ -73,6 +74,7 @@ func buildCreateNetworkPolicy(
 	if options != nil {
 		payload.Cidrs = options.Cidrs
 		payload.Domains = options.Domains
+		payload.SNI = options.SNI
 	}
 	body, err := jsonBody(payload)
 	if err != nil {
@@ -628,6 +630,8 @@ type SpawnInstanceWithResponseOptions struct {
 	Command          Optional[string]
 	KeepAlive        Optional[bool]
 	Disposable       Optional[bool]
+	Swap             Optional[bool]
+	SwapRatio        Optional[float64]
 	Hostname         Optional[string]
 	Args             Optional[[]string]
 	Shell            Optional[bool]
@@ -656,6 +660,8 @@ func buildSpawnInstanceWithResponse(
 		payload.Command = options.Command
 		payload.KeepAlive = options.KeepAlive
 		payload.Disposable = options.Disposable
+		payload.Swap = options.Swap
+		payload.SwapRatio = options.SwapRatio
 		payload.Hostname = options.Hostname
 		payload.Args = options.Args
 		payload.Shell = options.Shell

@@ -22,6 +22,7 @@ import type {
   NetworkPolicyCIDRRule,
   NetworkPolicyDomainRule,
   NetworkPolicyListResponse,
+  NetworkPolicySNIRule,
   NetworkPolicyTag,
   OperationResponse,
   OperationStatus,
@@ -43,6 +44,7 @@ export declare function parseListNetworkPolicies(
 export declare function buildCreateNetworkPolicy(options?: {
   cidrs?: NetworkPolicyCIDRRule[] | undefined;
   domains?: NetworkPolicyDomainRule[] | undefined;
+  sni?: NetworkPolicySNIRule[] | undefined;
 }): RequestSpec;
 
 export declare function parseCreateNetworkPolicy(
@@ -155,6 +157,8 @@ export declare function buildSpawnInstance(
     command?: string | null | undefined;
     keepAlive?: boolean | undefined;
     disposable?: boolean | undefined;
+    swap?: boolean | undefined;
+    swapRatio?: number | undefined;
     hostname?: string | undefined;
     args?: string[] | null | undefined;
     shell?: boolean | undefined;
