@@ -45,9 +45,9 @@ paths:
         Requires `network_policy` permission. Rules are immutable; create a new policy to change them.
         The response contains the normalized rules.
 
-        Equivalent normalized policies in the same namespace reuse the same UUID, including
-        concurrent requests. The UUID is UUIDv5 derived from the namespace and the normalized policy hash.
-        Submitting a deleted policy again restores it without restoring its former tags.
+        If the normalized rules match an existing policy in the caller's namespace, the response
+        may reuse that policy's UUID.
+        If a deleted policy is reused, it is restored without its former tags.
       operationId: createNetworkPolicy
       tags:
         - network
@@ -75,7 +75,6 @@ paths:
       summary: List network policies
       description: |
         Returns policies in your namespace and the shared namespace. Deleted policies are excluded.
-        Reusing or restoring a policy does not change its creation time or listing position.
         Each entry contains the policy UUID, creation timestamp, accessible tags, and a summary
         with the number of IP rules. Tags are sorted by name. Your tag takes precedence over
         a shared tag with the same name; the overridden shared binding is omitted.
@@ -1239,6 +1238,109 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 
+  /operations/{operationId}/attach:
+    get:
+      summary: Connect to virtual terminals in a running instance
+      description: |
+        This experimental WebSocket API attaches to a VTY (virtual TTY) in a running instance.
+        Each connection can select one active slot from 0 to 99. Connections can share a VTY.
+
+        Use `Authorization: Bearer <token>` with `SPAWN` or `SPAWN_DISPOSABLE`, as required by the instance.
+        For a browser example, authorize in Swagger on a direct ConTree endpoint and open
+        `/static/vty.html?operation=<operationId>`. It offers the subprotocols
+        `contree-vty-v1` and `contree-vty-bearer.<jwt>`.
+
+        Send one JSON-RPC 2.0 object per text message, with named parameters and a string or integer ID.
+        `resize` also accepts notifications without an ID. Command errors include `error.data.status`.
+
+        ```ts
+        type VtySlot = integer 0..99
+        type Dimension = integer 1..65535
+
+        list() -> { vtys: VtySlot[] }
+        start({ vty?: VtySlot, command = "/bin/sh", args = ["-i"], restart = false, defer_replay = false })
+            -> { vty: VtySlot, resumed: boolean }
+        resize({ vty = active, rows: Dimension, cols: Dimension }) -> null
+        buffer({ vty = active }) -> { vty: VtySlot, truncated: boolean }
+        close({ vty: VtySlot }) -> { vty: VtySlot }
+
+        // Server notifications
+        "vtys.changed"({ vtys: VtySlot[] })
+        truncated({ vty: VtySlot })
+        exit({ vty: VtySlot, code: integer | null })
+        detached({ vty: VtySlot })
+        error({ vty: VtySlot | null, message: string })
+        ```
+
+        - `list` and `vtys.changed` give the full list of live slots. Notifications can precede command replies.
+        - `start` opens the first free slot when `vty` is omitted. `resumed` means an existing VTY was joined.
+          `restart: true` replaces the VTY in the specified slot.
+        - `close` stops a VTY for all clients. `exit` and `detached` clear the active slot and keep the socket open.
+          Closing the socket leaves the VTY running.
+
+        Binary messages carry raw PTY bytes for the active VTY. Input and ordinary output are limited to
+        64 KiB per message. The socket supports `permessage-deflate`.
+        A successful `start` reply marks the switch. Reset the terminal when switching or restarting.
+        Send input for the new VTY after this reply. New attachments replay retained output before live output.
+
+        A successful `buffer` reply is followed by one binary snapshot of up to 128 KiB, possibly empty.
+        With `defer_replay: true`, request `buffer` after `start` to receive the snapshot before live output.
+
+        ```js
+        // Match successful replies to requests by ID.
+        if (replyTo("start")) active = result.vty
+        if (replyTo("buffer")) nextBinaryIsSnapshot = true
+
+        function onBinary(bytes) {
+          if (nextBinaryIsSnapshot) resetAndReplay(active, bytes)
+          else appendOutput(active, bytes)
+          nextBinaryIsSnapshot = false
+        }
+        ```
+
+      operationId: operationAttach
+      tags:
+        - operation
+      parameters:
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/UUIDSchema'
+      responses:
+        '101':
+          description: WebSocket connected
+        '400':
+          description: Invalid request or missing WebSocket upgrade
+        '401':
+          description: Missing or invalid authentication
+        '403':
+          description: The operation requires subprocess spawn permission
+        '404':
+          description: Operation not found
+        '409':
+          description: The operation must be a running instance
+        '410':
+          description: The selected execution has ended
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        '425':
+          description: Retry when the control channel is ready
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+        '501':
+          description: The guest does not support terminal attachment
+        '502':
+          description: The worker connection failed
+        '503':
+          description: The worker is temporarily unavailable
+        '504':
+          description: The worker did not complete the upgrade within 10 seconds
+
   /operations/{operationId}/subprocesses:
     post:
       summary: Spawn an additional subprocess inside a running instance
@@ -1248,11 +1350,9 @@ paths:
         VM: this endpoint requires a running operation (EXECUTING or
         ASSIGNED) and reuses the existing VM.
 
-        The body is an `ExecSpec` — process-execution fields only.
-        VM-level concerns (`image`, `hostname`,
-        `files`, `disposable`, `preserve_env`) are not
-        accepted here; they were set when the parent operation was
-        created.
+        The body is an `ExecSpec` with process-execution fields.
+        Set VM-level fields (`image`, `hostname`, `files`, `disposable`,
+        `preserve_env`, `swap`, `swap_ratio`) when creating the operation.
 
         The command must be a nonempty string, including when `shell=true`.
         Omitted, null, or empty commands and any supplied `keep_alive` field
@@ -1273,6 +1373,8 @@ paths:
         accepted for a subprocess. Limits cannot be changed through this
         API. Guest root can modify limits; these limits do not
         provide security isolation between processes in one VM.
+        Set `resources_limits.swap` to false to disable swap for this process
+        tree. By default the tree can use swap when the operation enables it.
 
         The required permission follows the parent instance:
         `SPAWN_DISPOSABLE` when it was spawned with `disposable=true`,
@@ -1461,14 +1563,23 @@ paths:
         Sends a signal to a command `spid` inside the running instance. The default
         SIGKILL terminates its entire command cgroup subtree, including
         detached descendants. SIGTERM is queued to a frozen snapshot of that
-        subtree, then the previous freeze state is restored. Both signals
-        remain available after the leader exits while descendants remain.
+        subtree, then the previous freeze state is restored.
         Other signals retain process-group scope and require a live command handle.
 
-        SIGTERM does not guarantee exit: a process can handle or ignore it.
-        It is not escalated to SIGKILL, and processes created by later signal
-        handlers are outside the snapshot. A previously frozen cgroup stays
-        frozen. Normal leader exit does not terminate background descendants.
+        A process can handle or ignore SIGTERM. Sending SIGTERM starts no
+        escalation timer while the command leader is alive. Processes created by
+        signal handlers after dispatch are outside the snapshot. A previously
+        frozen cgroup stays frozen.
+
+        When the command leader exits, including in response to SIGTERM, the
+        guest closes stdin. If the command's cgroup still has descendants, the
+        guest sends SIGTERM unless it already sent it. Descendants have up to
+        one second from the first successful TERM dispatch to exit. If that
+        deadline has passed when the leader exits, the guest sends SIGKILL
+        immediately. Otherwise it waits until the cgroup is empty or the deadline
+        expires, then sends SIGKILL to any survivors. If TERM dispatch fails,
+        the guest attempts SIGKILL immediately. It drains stdout and stderr and
+        reports the leader's exit status.
 
         Termination is observable, not returned: the leader's
         `exit` event lands in the event log and
@@ -1560,12 +1671,9 @@ paths:
         concurrent requests to the same spid are safe but their order
         is unspecified.
 
-        After `wait` completes, stdin is closed. While background descendants
-        keep the SPID registered, a close-only request returns 204 and a
-        nonempty write returns 409. Closing an already closed pipe is
-        idempotent while the SPID remains registered. Once the process tree
-        is removed from the registry, both requests return 404. The retained
-        SPID remains available for TERM and KILL of surviving descendants.
+        The guest closes stdin when the command leader exits. While the SPID
+        remains registered, a close-only request on a closed pipe returns 204
+        and a nonempty write returns 409. Both requests return 404 after cleanup.
 
         A 504 means the guest write timed out mid-call — the chunk may
         or may not have been delivered (e.g. the process stopped
@@ -2881,8 +2989,15 @@ components:
     Unauthorized:
       description: |
         Unauthorized - Invalid or missing authentication credentials.
-        Either the `Authorization` bearer token is missing or invalid, or
-        the `Project` header is missing.
+        The `Authorization` bearer token is missing, invalid, or expired.
+      headers:
+        WWW-Authenticate:
+          description: |
+            Bearer challenge. Includes error="invalid_token" when a supplied
+            token is rejected.
+          schema:
+            type: string
+            example: Bearer
       content:
         application/json:
           schema:
@@ -2890,6 +3005,12 @@ components:
 
     Forbidden:
       description: Forbidden - Token does not have sufficient permissions
+      headers:
+        WWW-Authenticate:
+          description: Bearer challenge indicating insufficient permissions.
+          schema:
+            type: string
+            example: 'Bearer error="insufficient_scope"'
       content:
         application/json:
           schema:
@@ -3356,6 +3477,12 @@ components:
           minimum: 1
           maximum: 8796093022207
           description: Optional RLIMIT_AS for the main process in MiB, with equal soft and hard bounds. It can exceed VM RAM.
+        swap:
+          type: boolean
+          default: true
+          description: |
+            Allow the primary process (SPID 1) and its descendants to use swap when the operation enables it.
+            Additional subprocesses use their own swap policy.
         max_layer_bytes:
           type: integer
           minimum: 1
@@ -3414,6 +3541,10 @@ components:
           minimum: 1
           maximum: 8796093022207
           description: Optional RLIMIT_AS in MiB, with equal soft and hard bounds. It can exceed VM RAM.
+        swap:
+          type: boolean
+          default: true
+          description: Allow this process tree to use swap when the operation enables it.
 
     InstanceNetworking:
       type: object
@@ -3447,7 +3578,7 @@ components:
 
             - At most 512 references may be supplied, including duplicates.
             - The combined rules and the normalized effective policy must each fit
-              the shared limit of 16384 units across domain and CIDR rules.
+              the shared limit of 16384 units across domain, CIDR, and SNI rules.
             - Exceeding either limit returns 400.
 
             **No policies**
@@ -3474,6 +3605,8 @@ components:
             applied to the operation.
             Rules are combined by merging CIDRs per protocol and port, then grouping
             ports for matching CIDRs and protocols.
+            Domain permissions are combined per mask, protocol, and port. SNI rules are
+            combined by normalized domain mask and always use TCP port 443.
           default: []
           items:
             oneOf:
@@ -3573,6 +3706,8 @@ components:
             `ru.x.aaa.com` and `a.b.ru.x.aaa.com`, but not `ru.aaa.com`.
             Names are lowercased and one trailing root dot is removed. Empty labels,
             partial-label wildcards, and characters outside the supported set are rejected.
+            IP literals and dotted numeric names such as `192.0.2.1` are rejected;
+            numeric labels in names such as `123.example.com` remain valid.
             Normalized labels contain at most 63 bytes, and the complete name or mask
             at most 253 ASCII bytes without the trailing root dot (255 bytes on the
             wire for a concrete DNS name). The normalized mask is stored.
@@ -3589,6 +3724,31 @@ components:
             minimum: 1
             maximum: 65535
 
+    NetworkPolicySNIRule:
+      type: object
+      additionalProperties: false
+      required:
+        - domain
+      properties:
+        domain:
+          type: string
+          minLength: 1
+          maxLength: 254
+          description: |
+            TLS SNI name or whole-label mask, using the same grammar as domain rules.
+            Literal labels use ASCII letters, digits, hyphens, and underscores,
+            including at label ends. Use punycode for internationalized names.
+            IP literals and dotted numeric names such as `192.0.2.1` are rejected.
+            Policy names are lowercased and one trailing root dot is removed. Normalized names
+            contain at most 253 characters, with labels at most 63 characters.
+            SNI matching ignores ASCII letter case in the TLS ClientHello hostname.
+            `*` matches one label anywhere; `**` matches zero or more labels only at the start.
+            The destination is fixed to TCP port 443; port and protocol fields are not accepted.
+            When the effective policy has SNI rules, every TCP/443 connection requires
+            matching SNI, including destinations covered by CIDR rules. No DNS lookup
+            is required; TLS passes through without certificate interception.
+          example: '*.example.com'
+
     NetworkPolicyCreateRequest:
       type: object
       description: |
@@ -3596,22 +3756,25 @@ components:
 
         **Rule groups**
 
-        - `cidrs` and `domains` are optional and default to empty lists.
+        - `cidrs`, `domains`, and `sni` are optional and default to empty lists.
         - Each omitted or empty group grants no permissions.
-        - A policy with both groups omitted or empty, including `{}`, allows nothing.
-        - Responses and policy hashes include both groups, even when empty.
-        - For both rule groups, omitted or empty `ports` allows all ports; `null` is invalid.
+        - A policy with all groups omitted or empty, including `{}`, allows nothing.
+        - Responses always include `cidrs`, `domains`, and `sni`, including empty lists.
+        - For CIDR and domain rules, omitted or empty `ports` allows all ports; `null` is invalid.
+        - SNI rules contain only `domain` and always use TCP port 443.
 
         **Policy selection**
 
         - Selecting only empty policies denies all network traffic.
         - Selecting no policies (`networking.policy: []`) allows all IPv4 destinations
           (`0.0.0.0/0`) and global unicast IPv6 destinations (`2000::/3`) on all ports.
-          These explicit rules are included in `effective_policy`.
+          These rules are included in `effective_policy`; SNI filtering is not enabled.
 
         **Domain masks**
 
         - Literal labels allow ASCII letters, digits, hyphens, and underscores.
+        - Both domain and SNI rules reject IP literals and dotted numeric names such as
+          `192.0.2.1`; numeric labels in names such as `123.example.com` remain valid.
         - Callers supply internationalized names as ASCII punycode, not raw Unicode.
         - `*` matches one label and may occur anywhere.
         - `**` matches zero or more labels and may occur only once, as the first label.
@@ -3622,18 +3785,27 @@ components:
         - Merge CIDRs for each protocol and port.
         - Combine ports for the same domain mask and protocol.
         - Remove domain permissions already covered by broader rules.
+        - Only when SNI rules exist, move TCP/443 domain permissions into SNI.
+          Remove explicit TCP/443 ports from domain and CIDR rules, dropping emptied finite-port rules.
+          Keep other ports; all-port rules retain their encoding for other traffic.
+          All-port TCP domains also add SNI. Without SNI, domain TCP/443 stays a DNS/IP grant.
+          Converted names use the same validation as explicit SNI rules, including
+          rejection of IP-shaped names.
+        - Remove SNI masks fully covered by broader SNI masks.
         - Lowercase domain names and remove one trailing root dot, preserving wildcard positions:
           `**.*.EXAMPLE.COM.` becomes `**.*.example.com`.
         - Sort rules and ports.
 
-        Normalization preserves the allowed traffic and also runs when combining policies.
+        Conditional normalization also runs when combining policies. Combining a domain-only
+        policy with an SNI policy enables SNI enforcement without changing the stored inputs.
 
         **Limits**
 
-        Domain and CIDR rules share a limit of 16384 units, checked before
+        Domain, CIDR, and SNI rules share a limit of 16384 units, checked before
         and after normalization:
 
         - Each explicit port counts as one unit; an all-port rule counts as one unit.
+        - Each SNI rule counts as one unit, including rules generated during normalization.
         - Duplicate rules and ports count toward the input limit.
         - Exceeding the limit at either stage returns 400.
 
@@ -3651,6 +3823,12 @@ components:
           during the current operation. Traffic to host services remains blocked except
           for the configured DNS endpoint.
         - ARP is blocked for all policies; neighbors are configured statically.
+        - When the effective policy has SNI rules, all TCP/443 requires matching SNI,
+          including CIDR-covered traffic. Otherwise ordinary IP/protocol/port ACLs apply.
+          No DNS lookup is required. SNI rules do not restrict destination IPs or bind
+          hostnames to DNS answers. Missing or unmatched SNI, plaintext TCP and malformed
+          TLS are denied. TLS passes through without certificate interception or upstream
+          certificate verification; encrypted application content is not inspected.
 
         **DNS behavior and lifetime**
 
@@ -3708,12 +3886,20 @@ components:
           items:
             $ref: '#/components/schemas/NetworkPolicyDomainRule'
 
+        sni:
+          type: array
+          default: []
+          description: Lease-provisioned TLS server-name rules that enable mandatory passthrough filtering on TCP port 443; requires the NetD SNI proxy.
+          items:
+            $ref: '#/components/schemas/NetworkPolicySNIRule'
+
     NetworkPolicy:
       type: object
       required:
         - uuid
         - cidrs
         - domains
+        - sni
       properties:
         uuid:
           $ref: '#/components/schemas/UUIDSchema'
@@ -3727,6 +3913,12 @@ components:
           description: Normalized domain rules. Empty when absent. Grant operation-scoped access through the NetD DNS proxy.
           items:
             $ref: '#/components/schemas/NetworkPolicyDomainRule'
+
+        sni:
+          type: array
+          description: Normalized TLS server-name rules. Empty when absent.
+          items:
+            $ref: '#/components/schemas/NetworkPolicySNIRule'
 
     NetworkPolicyListItem:
       type: object
@@ -3752,6 +3944,7 @@ components:
           required:
             - cidrs
             - domains
+            - sni
           properties:
             cidrs:
               type: integer
@@ -3761,6 +3954,10 @@ components:
               type: integer
               minimum: 0
               description: Number of normalized domain rules in the policy.
+            sni:
+              type: integer
+              minimum: 0
+              description: Number of normalized SNI rules in the policy, including zero.
 
     NetworkPolicyListResponse:
       type: object
@@ -3909,8 +4106,21 @@ components:
             The instance timeout still limits its lifetime. Subprocess requests continue to require a command.
         disposable:
           type: boolean
-          description: Creates a disposable execution environment no any state will be saved.
+          description: |
+            Discard root filesystem changes when the instance stops.
+            Guest fsync() does not guarantee that these writes survive a host crash.
           default: false
+        swap:
+          type: boolean
+          default: true
+          description: Enable compressed RAM swap inside the guest VM.
+        swap_ratio:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1
+          default: 0.25
+          description: Logical swap capacity as a fraction of usable guest RAM. Applies when swap is true.
         hostname:
           type: string
           pattern: '^(?=.{1,253}$)(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*(\.[A-Za-z]{2,})?$'
@@ -4115,6 +4325,17 @@ components:
           maximum: 10485760
         disposable:
           type: boolean
+        swap:
+          type: boolean
+          default: true
+          description: Whether the operation requested compressed RAM swap.
+        swap_ratio:
+          type: number
+          minimum: 0
+          exclusiveMinimum: true
+          maximum: 1
+          default: 0.25
+          description: Logical swap capacity as a fraction of usable guest RAM. Applies when swap is true.
         files:
           type: object
           additionalProperties:
@@ -4205,8 +4426,10 @@ components:
         resources:
           type: object
           description: >
-            Resource usage of the primary process. A keep-alive instance has no primary process;
-            its process usage fields are -1, while monotonic_time records its lifetime in seconds.
+            Resource usage of the requested process or the primary process of an operation.
+            Operation results count swap across all workload trees at shutdown.
+            Subprocess results count swap only for the requested process tree at exit.
+          required: [swaps]
           properties:
             block_input:
               type: integer
@@ -4245,7 +4468,19 @@ components:
               description: Number of signals received
             swaps:
               type: integer
-              description: Number of swaps
+              minimum: -1
+              maximum: 18446744073709551615
+              description: Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) times the guest page size, or -1 when unavailable.
+            swap_page_in:
+              type: integer
+              minimum: 0
+              maximum: 18446744073709551615
+              description: Pages read from swap by the operation or the requested process tree. Omitted when unavailable.
+            swap_page_out:
+              type: integer
+              minimum: 0
+              maximum: 18446744073709551615
+              description: Pages written to swap by the operation or the requested process tree. Omitted when unavailable.
             system_cpu_time:
               type: number
               format: float
@@ -4612,6 +4847,7 @@ components:
             Spawned Process ID — present on process-scoped events
             (`init`, `spawn`, `lifecycle`, `stdin`, `stdout`, `stderr`, `exit`,
             `truncated`, `size_cap`, `network`, `shutdown`, `inspect`, `file_upload`).
+            Terminal attachment events (`vty_attach`) use `spid=0`.
             Absent on operation-scoped system events
             (`completion`), which don't tie to a specific child.
           example: 1
@@ -4633,6 +4869,7 @@ components:
             - $ref: '#/components/schemas/EventDataShutdown'
             - $ref: '#/components/schemas/EventDataInspect'
             - $ref: '#/components/schemas/EventDataFileUpload'
+            - $ref: '#/components/schemas/EventDataVtyAttach'
             - $ref: '#/components/schemas/EventDataCompletion'
 
     OperationEventType:
@@ -4651,6 +4888,7 @@ components:
         - shutdown
         - inspect
         - file_upload
+        - vty_attach
         - completion
       description: |
         Lifecycle category for the event.
@@ -4684,6 +4922,7 @@ components:
             Includes reads and writes, but never their contents.
           * `file_upload` — terminal publication result, with `spid=0`.
             Includes source UUID, destination, flags, and bytes received.
+          * `vty_attach` — a client connected to a terminal slot, with `spid=0`.
           * `shutdown` — emitted last; the operation is about to
             wind down.
 
@@ -4840,6 +5079,19 @@ components:
           type: string
           nullable: true
           description: Error category only; null on success.
+
+    EventDataVtyAttach:
+      type: object
+      required: [slot, resumed]
+      properties:
+        slot:
+          type: integer
+          minimum: 0
+          maximum: 99
+          description: Terminal slot within the operation.
+        resumed:
+          type: boolean
+          description: True when the attachment reuses a running terminal.
 
     EventDataInit:
       type: object
@@ -5074,8 +5326,9 @@ components:
         Resource usage snapshot for the process.  Time fields are
         in microseconds; memory in kilobytes (max_rss_kb) or
         platform-specific units (shared_memory / unshared_memory).
-        Some kernels populate fewer fields than others; expect
-        zeroes for unsupported counters.
+        Some kernels report zero for unsupported rusage fields.
+        The API uses -1 when the swap byte count is unavailable, including for
+        historical events that recorded Linux ru_nswap. Page counters can be absent.
       required:
         - user_time_us
         - sys_time_us
@@ -5110,7 +5363,19 @@ components:
           format: int64
         swaps:
           type: integer
-          format: int64
+          minimum: -1
+          maximum: 18446744073709551615
+          description: Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) times the guest page size, or -1 when unavailable.
+        swap_page_in:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+          description: Pages read from swap by the exiting process tree.
+        swap_page_out:
+          type: integer
+          minimum: 0
+          maximum: 18446744073709551615
+          description: Pages written to swap by the exiting process tree.
         minor_faults:
           type: integer
           format: int64
@@ -5296,6 +5561,25 @@ components:
               * `spawn_failed` — the process couldn't be started;
               * `signal` — terminated by an external signal.
             Additional categories may be added.
+        resources:
+          type: object
+          description: Swap activity across all workload trees at guest shutdown, when available.
+          properties:
+            swaps:
+              type: integer
+              minimum: 0
+              maximum: 18446744073709551615
+              description: Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) times the guest page size. Omitted when unavailable.
+            swap_page_in:
+              type: integer
+              minimum: 0
+              maximum: 18446744073709551615
+              description: Pages read from swap.
+            swap_page_out:
+              type: integer
+              minimum: 0
+              maximum: 18446744073709551615
+              description: Pages written to swap.
 
     EventDataCompletion:
       type: object

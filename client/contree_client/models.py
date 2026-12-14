@@ -115,6 +115,7 @@ OperationEventType = Literal[
     "shutdown",
     "inspect",
     "file_upload",
+    "vty_attach",
     "completion",
 ]
 
@@ -838,6 +839,17 @@ class InstanceResourcesLimits(ContreeModel):
             )
         },
     )
+    swap: bool | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Allow the primary process (SPID 1) and its descendants to use swap "
+                "when the operation enables it.\nAdditional subprocesses use their own "
+                "swap policy."
+            ),
+            "default": True,
+        },
+    )
     max_layer_bytes: int | EllipsisType = field(
         default=...,
         metadata={
@@ -910,6 +922,15 @@ class ProcessResourcesLimits(ContreeModel):
             )
         },
     )
+    swap: bool | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Allow this process tree to use swap when the operation enables it."
+            ),
+            "default": True,
+        },
+    )
 
 
 @dataclass
@@ -939,7 +960,7 @@ class InstanceNetworking(ContreeModel):
                 "required.\n\n**Limits**\n\n- At most 512 references may be supplied, "
                 "including duplicates.\n- The combined rules and the normalized "
                 "effective policy must each fit\n  the shared limit of 16384 units "
-                "across domain and CIDR rules.\n- Exceeding either limit returns "
+                "across domain, CIDR, and SNI rules.\n- Exceeding either limit returns "
                 "400.\n\n**No policies**\n\nOmitting this field or passing `policy: "
                 "[]` allows all IPv4 destinations and\nglobal unicast IPv6 "
                 "destinations on all ports.\nThe API adds four explicit rules to "
@@ -955,7 +976,9 @@ class InstanceNetworking(ContreeModel):
                 "policy**\n\n`effective_policy` contains the final combined network "
                 "rules that will be\napplied to the operation.\nRules are combined by "
                 "merging CIDRs per protocol and port, then grouping\nports for "
-                "matching CIDRs and protocols."
+                "matching CIDRs and protocols.\nDomain permissions are combined per "
+                "mask, protocol, and port. SNI rules are\ncombined by normalized "
+                "domain mask and always use TCP port 443."
             ),
             "example": ["12345678-9abc-baba-deda-0123456789ab", "tag:github"],
             "default": [],
@@ -1004,10 +1027,12 @@ class NetworkPolicyDomainRule(ContreeModel):
                 "matches\n`ru.x.aaa.com` and `a.b.ru.x.aaa.com`, but not "
                 "`ru.aaa.com`.\nNames are lowercased and one trailing root dot is "
                 "removed. Empty labels,\npartial-label wildcards, and characters "
-                "outside the supported set are rejected.\nNormalized labels contain at "
-                "most 63 bytes, and the complete name or mask\nat most 253 ASCII bytes "
-                "without the trailing root dot (255 bytes on the\nwire for a concrete "
-                "DNS name). The normalized mask is stored."
+                "outside the supported set are rejected.\nIP literals and dotted "
+                "numeric names such as `192.0.2.1` are rejected;\nnumeric labels in "
+                "names such as `123.example.com` remain valid.\nNormalized labels "
+                "contain at most 63 bytes, and the complete name or mask\nat most 253 "
+                "ASCII bytes without the trailing root dot (255 bytes on the\nwire for "
+                "a concrete DNS name). The normalized mask is stored."
             ),
             "example": "**.ru.*.aaa.com",
         }
@@ -1026,18 +1051,46 @@ class NetworkPolicyDomainRule(ContreeModel):
 
 
 @dataclass
+class NetworkPolicySNIRule(ContreeModel):
+    domain: str = field(
+        metadata={
+            "description": (
+                "TLS SNI name or whole-label mask, using the same grammar as domain "
+                "rules.\nLiteral labels use ASCII letters, digits, hyphens, and "
+                "underscores,\nincluding at label ends. Use punycode for "
+                "internationalized names.\nIP literals and dotted numeric names such "
+                "as `192.0.2.1` are rejected.\nPolicy names are lowercased and one "
+                "trailing root dot is removed. Normalized names\ncontain at most 253 "
+                "characters, with labels at most 63 characters.\nSNI matching ignores "
+                "ASCII letter case in the TLS ClientHello hostname.\n`*` matches one "
+                "label anywhere; `**` matches zero or more labels only at the "
+                "start.\nThe destination is fixed to TCP port 443; port and protocol "
+                "fields are not accepted.\nWhen the effective policy has SNI rules, "
+                "every TCP/443 connection requires\nmatching SNI, including "
+                "destinations covered by CIDR rules. No DNS lookup\nis required; TLS "
+                "passes through without certificate interception."
+            ),
+            "example": "*.example.com",
+        }
+    )
+
+
+@dataclass
 class NetworkPolicyCreateRequest(ContreeModel):
     """An allowlist of destination networks, protocols, and ports.
 
     **Rule groups**
 
-    - ``cidrs`` and ``domains`` are optional and default to empty lists.
+    - ``cidrs``, ``domains``, and ``sni`` are optional and default to empty
+      lists.
     - Each omitted or empty group grants no permissions.
-    - A policy with both groups omitted or empty, including ``{}``, allows
+    - A policy with all groups omitted or empty, including ``{}``, allows
       nothing.
-    - Responses and policy hashes include both groups, even when empty.
-    - For both rule groups, omitted or empty ``ports`` allows all ports;
-      ``null`` is invalid.
+    - Responses always include ``cidrs``, ``domains``, and ``sni``,
+      including empty lists.
+    - For CIDR and domain rules, omitted or empty ``ports`` allows all
+      ports; ``null`` is invalid.
+    - SNI rules contain only ``domain`` and always use TCP port 443.
 
     **Policy selection**
 
@@ -1046,11 +1099,17 @@ class NetworkPolicyCreateRequest(ContreeModel):
       destinations
       (``0.0.0.0/0``) and global unicast IPv6 destinations (``2000::/3``) on
       all ports.
-      These explicit rules are included in ``effective_policy``.
+      These rules are included in ``effective_policy``; SNI filtering is not
+      enabled.
 
     **Domain masks**
 
     - Literal labels allow ASCII letters, digits, hyphens, and underscores.
+    - Both domain and SNI rules reject IP literals and dotted numeric names
+      such as
+      ``192.0.2.1``; numeric labels in names such as ``123.example.com``
+      remain valid.
+
     - Callers supply internationalized names as ASCII punycode, not raw
       Unicode.
     - ``*`` matches one label and may occur anywhere.
@@ -1063,22 +1122,38 @@ class NetworkPolicyCreateRequest(ContreeModel):
     - Merge CIDRs for each protocol and port.
     - Combine ports for the same domain mask and protocol.
     - Remove domain permissions already covered by broader rules.
+    - Only when SNI rules exist, move TCP/443 domain permissions into SNI.
+      Remove explicit TCP/443 ports from domain and CIDR rules, dropping
+      emptied finite-port rules.
+      Keep other ports; all-port rules retain their encoding for other
+      traffic.
+      All-port TCP domains also add SNI. Without SNI, domain TCP/443 stays a
+      DNS/IP grant.
+      Converted names use the same validation as explicit SNI rules,
+      including
+      rejection of IP-shaped names.
+
+    - Remove SNI masks fully covered by broader SNI masks.
     - Lowercase domain names and remove one trailing root dot, preserving
       wildcard positions:
       ``**.*.EXAMPLE.COM.`` becomes ``**.*.example.com``.
 
     - Sort rules and ports.
 
-    Normalization preserves the allowed traffic and also runs when combining
-    policies.
+    Conditional normalization also runs when combining policies. Combining a
+    domain-only
+    policy with an SNI policy enables SNI enforcement without changing the
+    stored inputs.
 
     **Limits**
 
-    Domain and CIDR rules share a limit of 16384 units, checked before
+    Domain, CIDR, and SNI rules share a limit of 16384 units, checked before
     and after normalization:
 
     - Each explicit port counts as one unit; an all-port rule counts as one
       unit.
+    - Each SNI rule counts as one unit, including rules generated during
+      normalization.
     - Duplicate rules and ports count toward the input limit.
     - Exceeding the limit at either stage returns 400.
 
@@ -1109,6 +1184,18 @@ class NetworkPolicyCreateRequest(ContreeModel):
       for the configured DNS endpoint.
 
     - ARP is blocked for all policies; neighbors are configured statically.
+    - When the effective policy has SNI rules, all TCP/443 requires matching
+      SNI,
+      including CIDR-covered traffic. Otherwise ordinary IP/protocol/port
+      ACLs apply.
+      No DNS lookup is required. SNI rules do not restrict destination IPs
+      or bind
+      hostnames to DNS answers. Missing or unmatched SNI, plaintext TCP and
+      malformed
+      TLS are denied. TLS passes through without certificate interception or
+      upstream
+      certificate verification; encrypted application content is not
+      inspected.
 
     **DNS behavior and lifetime**
 
@@ -1204,6 +1291,16 @@ class NetworkPolicyCreateRequest(ContreeModel):
             "default": [],
         },
     )
+    sni: list[NetworkPolicySNIRule] | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Lease-provisioned TLS server-name rules that enable mandatory "
+                "passthrough filtering on TCP port 443; requires the NetD SNI proxy."
+            ),
+            "default": [],
+        },
+    )
 
     @classmethod
     def parse_fields(cls, data: dict[str, Any]) -> dict[str, Any]:
@@ -1216,6 +1313,9 @@ class NetworkPolicyCreateRequest(ContreeModel):
             )
             if data.get("domains") is not None
             else data.get("domains", ...),
+            "sni": ([NetworkPolicySNIRule.from_dict(item) for item in data["sni"]])
+            if data.get("sni") is not None
+            else data.get("sni", ...),
         }
 
 
@@ -1292,6 +1392,12 @@ class NetworkPolicy(ContreeModel):
             )
         }
     )
+    sni: list[NetworkPolicySNIRule] | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": "Normalized TLS server-name rules. Empty when absent."
+        },
+    )
 
     @classmethod
     def parse_fields(cls, data: dict[str, Any]) -> dict[str, Any]:
@@ -1301,6 +1407,9 @@ class NetworkPolicy(ContreeModel):
             "domains": [
                 NetworkPolicyDomainRule.from_dict(item) for item in data["domains"]
             ],
+            "sni": ([NetworkPolicySNIRule.from_dict(item) for item in data["sni"]])
+            if data.get("sni") is not None
+            else data.get("sni", ...),
         }
 
 
@@ -1311,6 +1420,14 @@ class NetworkPolicyListItemSummary(ContreeModel):
     )
     domains: int = field(
         metadata={"description": "Number of normalized domain rules in the policy."}
+    )
+    sni: int | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Number of normalized SNI rules in the policy, including zero."
+            )
+        },
     )
 
 
@@ -1575,9 +1692,27 @@ class InstanceSpawnRequest(ContreeModel):
         default=...,
         metadata={
             "description": (
-                "Creates a disposable execution environment no any state will be saved."
+                "Discard root filesystem changes when the instance stops.\nGuest "
+                "fsync() does not guarantee that these writes survive a host crash."
             ),
             "default": False,
+        },
+    )
+    swap: bool | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": "Enable compressed RAM swap inside the guest VM.",
+            "default": True,
+        },
+    )
+    swap_ratio: float | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Logical swap capacity as a fraction of usable guest RAM. Applies when "
+                "swap is true."
+            ),
+            "default": 0.25,
         },
     )
     hostname: str | EllipsisType = field(
@@ -1751,6 +1886,8 @@ class InstanceSpawnRequest(ContreeModel):
             "command": data.get("command", ...),
             "keep_alive": data.get("keep_alive", ...),
             "disposable": data.get("disposable", ...),
+            "swap": data.get("swap", ...),
+            "swap_ratio": data.get("swap_ratio", ...),
             "hostname": data.get("hostname", ...),
             "args": data.get("args", ...),
             "shell": data.get("shell", ...),
@@ -1783,11 +1920,20 @@ class InstanceSpawnRequest(ContreeModel):
 
 @dataclass
 class InstanceResultResources(ContreeModel):
-    """Resource usage of the primary process. A keep-alive instance has no
-    primary process; its process usage fields are -1, while monotonic_time
-    records its lifetime in seconds.
+    """Resource usage of the requested process or the primary process of an
+    operation. Operation results count swap across all workload trees at
+    shutdown. Subprocess results count swap only for the requested process
+    tree at exit.
     """
 
+    swaps: int = field(
+        metadata={
+            "description": (
+                "Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) "
+                "times the guest page size, or -1 when unavailable."
+            )
+        }
+    )
     block_input: int | EllipsisType = field(
         default=..., metadata={"description": "Block input operations"}
     )
@@ -1821,8 +1967,23 @@ class InstanceResultResources(ContreeModel):
     signals: int | EllipsisType = field(
         default=..., metadata={"description": "Number of signals received"}
     )
-    swaps: int | EllipsisType = field(
-        default=..., metadata={"description": "Number of swaps"}
+    swap_page_in: int | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Pages read from swap by the operation or the requested process tree. "
+                "Omitted when unavailable."
+            )
+        },
+    )
+    swap_page_out: int | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Pages written to swap by the operation or the requested process tree. "
+                "Omitted when unavailable."
+            )
+        },
     )
     system_cpu_time: float | EllipsisType = field(
         default=..., metadata={"description": "System CPU time used"}
@@ -1903,9 +2064,10 @@ class InstanceResult(ContreeModel):
         default=...,
         metadata={
             "description": (
-                "Resource usage of the primary process. A keep-alive instance has no "
-                "primary process; its process usage fields are -1, while "
-                "monotonic_time records its lifetime in seconds."
+                "Resource usage of the requested process or the primary process of an "
+                "operation. Operation results count swap across all workload trees at "
+                "shutdown. Subprocess results count swap only for the requested "
+                "process tree at exit."
             )
         },
     )
@@ -1969,6 +2131,23 @@ class InstanceSpawnResponse(ContreeModel):
     timeout: int | EllipsisType = ...
     truncate_output_at: int | EllipsisType = ...
     disposable: bool | EllipsisType = ...
+    swap: bool | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": "Whether the operation requested compressed RAM swap.",
+            "default": True,
+        },
+    )
+    swap_ratio: float | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Logical swap capacity as a fraction of usable guest RAM. Applies when "
+                "swap is true."
+            ),
+            "default": 0.25,
+        },
+    )
     files: dict[str, FileSpec] | EllipsisType = ...
     result: InstanceResult | None | EllipsisType = ...
 
@@ -2002,6 +2181,8 @@ class InstanceSpawnResponse(ContreeModel):
             "timeout": data.get("timeout", ...),
             "truncate_output_at": data.get("truncate_output_at", ...),
             "disposable": data.get("disposable", ...),
+            "swap": data.get("swap", ...),
+            "swap_ratio": data.get("swap_ratio", ...),
             "files": (
                 {key: FileSpec.from_dict(value) for key, value in data["files"].items()}
             )
@@ -2149,9 +2330,27 @@ class OperationInstanceMetadata(ContreeModel):
         default=...,
         metadata={
             "description": (
-                "Creates a disposable execution environment no any state will be saved."
+                "Discard root filesystem changes when the instance stops.\nGuest "
+                "fsync() does not guarantee that these writes survive a host crash."
             ),
             "default": False,
+        },
+    )
+    swap: bool | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": "Enable compressed RAM swap inside the guest VM.",
+            "default": True,
+        },
+    )
+    swap_ratio: float | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Logical swap capacity as a fraction of usable guest RAM. Applies when "
+                "swap is true."
+            ),
+            "default": 0.25,
         },
     )
     hostname: str | EllipsisType = field(
@@ -2326,6 +2525,8 @@ class OperationInstanceMetadata(ContreeModel):
             "command": data.get("command", ...),
             "keep_alive": data.get("keep_alive", ...),
             "disposable": data.get("disposable", ...),
+            "swap": data.get("swap", ...),
+            "swap_ratio": data.get("swap_ratio", ...),
             "hostname": data.get("hostname", ...),
             "args": data.get("args", ...),
             "shell": data.get("shell", ...),
@@ -2643,8 +2844,9 @@ class OperationEvent(ContreeModel):
                 "Spawned Process ID — present on process-scoped events\n(`init`, "
                 "`spawn`, `lifecycle`, `stdin`, `stdout`, `stderr`, "
                 "`exit`,\n`truncated`, `size_cap`, `network`, `shutdown`, `inspect`, "
-                "`file_upload`).\nAbsent on operation-scoped system "
-                "events\n(`completion`), which don't tie to a specific child."
+                "`file_upload`).\nTerminal attachment events (`vty_attach`) use "
+                "`spid=0`.\nAbsent on operation-scoped system events\n(`completion`), "
+                "which don't tie to a specific child."
             ),
             "example": 1,
         },
@@ -2824,6 +3026,14 @@ class EventDataFileUpload(ContreeModel):
     status: Literal["success", "error", "cancelled", "timeout"]
     error: str | None = field(
         metadata={"description": "Error category only; null on success."}
+    )
+
+
+@dataclass
+class EventDataVtyAttach(ContreeModel):
+    slot: int = field(metadata={"description": "Terminal slot within the operation."})
+    resumed: bool = field(
+        metadata={"description": "True when the attachment reuses a running terminal."}
     )
 
 
@@ -3056,8 +3266,10 @@ class EventResources(ContreeModel):
 
     in microseconds; memory in kilobytes (max_rss_kb) or
     platform-specific units (shared_memory / unshared_memory).
-    Some kernels populate fewer fields than others; expect
-    zeroes for unsupported counters.
+    Some kernels report zero for unsupported rusage fields.
+    The API uses -1 when the swap byte count is unavailable, including for
+    historical events that recorded Linux ru_nswap. Page counters can be
+    absent.
     """
 
     user_time_us: int
@@ -3065,7 +3277,14 @@ class EventResources(ContreeModel):
     max_rss_kb: int
     shared_memory: int
     unshared_memory: int
-    swaps: int
+    swaps: int = field(
+        metadata={
+            "description": (
+                "Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) "
+                "times the guest page size, or -1 when unavailable."
+            )
+        }
+    )
     minor_faults: int
     major_faults: int
     voluntary_ctx_switches: int
@@ -3075,6 +3294,14 @@ class EventResources(ContreeModel):
     ipc_msgs_sent: int
     ipc_msgs_received: int
     signals_received: int
+    swap_page_in: int | EllipsisType = field(
+        default=...,
+        metadata={"description": "Pages read from swap by the exiting process tree."},
+    )
+    swap_page_out: int | EllipsisType = field(
+        default=...,
+        metadata={"description": "Pages written to swap by the exiting process tree."},
+    )
 
 
 @dataclass
@@ -3311,6 +3538,29 @@ class EventDataNetwork(ContreeModel):
 
 
 @dataclass
+class EventDataShutdownResources(ContreeModel):
+    """Swap activity across all workload trees at guest shutdown, when
+    available.
+    """
+
+    swaps: int | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Total swap I/O in bytes, equal to (swap_page_in + swap_page_out) "
+                "times the guest page size. Omitted when unavailable."
+            )
+        },
+    )
+    swap_page_in: int | EllipsisType = field(
+        default=..., metadata={"description": "Pages read from swap."}
+    )
+    swap_page_out: int | EllipsisType = field(
+        default=..., metadata={"description": "Pages written to swap."}
+    )
+
+
+@dataclass
 class EventDataShutdown(ContreeModel):
     """Stream-terminating marker emitted right before the operation.
 
@@ -3331,12 +3581,24 @@ class EventDataShutdown(ContreeModel):
             )
         }
     )
+    resources: EventDataShutdownResources | EllipsisType = field(
+        default=...,
+        metadata={
+            "description": (
+                "Swap activity across all workload trees at guest shutdown, when "
+                "available."
+            )
+        },
+    )
 
     @classmethod
     def parse_fields(cls, data: dict[str, Any]) -> dict[str, Any]:
         return {
             "stopped_at": parse_datetime(data["stopped_at"]),
             "reason": data["reason"],
+            "resources": (EventDataShutdownResources.from_dict(data["resources"]))
+            if data.get("resources") is not None
+            else data.get("resources", ...),
         }
 
 
@@ -3449,6 +3711,7 @@ EventData = (
     | EventDataShutdown
     | EventDataInspect
     | EventDataFileUpload
+    | EventDataVtyAttach
     | EventDataCompletion
 )
 
@@ -3466,6 +3729,7 @@ EVENT_DATA_PARSERS: dict[str, Callable[[dict[str, Any]], EventData]] = {
     "shutdown": EventDataShutdown.from_dict,
     "inspect": EventDataInspect.from_dict,
     "file_upload": EventDataFileUpload.from_dict,
+    "vty_attach": EventDataVtyAttach.from_dict,
     "completion": EventDataCompletion.from_dict,
 }
 

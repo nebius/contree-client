@@ -162,6 +162,7 @@ def test_js_domain_network_policy_roundtrip(live_js: Callable[[str], None]) -> N
     for (const policy of [created, fetched]) {
       assert.equal(policy.uuid, created.uuid);
       assert.deepEqual(policy.cidrs, []);
+      assert.deepEqual(policy.sni, []);
       assert.equal(policy.domains.length, 1);
       assert.ok(policy.domains[0] instanceof NetworkPolicyDomainRule);
       assert.deepEqual(policy.domains[0].toWire(), domain);
@@ -193,6 +194,7 @@ def test_js_network_policy_allows_https_blocks_http(
     assert.deepEqual(spawned.networking.effectivePolicy.toWire(), {
       cidrs: [{ cidr: "1.1.1.1/32", proto: "tcp", ports: [443] }],
       domains: [],
+      sni: [],
     });
 
     const operation = await client.waitOperation(spawned.uuid, { timeout: 90 });

@@ -56,6 +56,14 @@ NETWORK_POLICY = {
     "uuid": NETWORK_POLICY_UUID,
     "cidrs": [NETWORK_RULE],
     "domains": [NETWORK_DOMAIN_RULE],
+    "sni": [],
+}
+SNI_POLICY_UUID = "00000000-0000-0000-0000-000000000443"
+SNI_POLICY = {
+    "uuid": SNI_POLICY_UUID,
+    "cidrs": [],
+    "domains": [],
+    "sni": [{"domain": "example.com"}],
 }
 NETWORK_TAG = {"tag": "tests/https", "uuid": NETWORK_POLICY_UUID}
 
@@ -91,7 +99,7 @@ OPERATION_SUMMARY = {
 }
 
 INSTANCE_RESULT = {
-    "resources": {"elapsed_time": 0.2, "max_rss": 1024},
+    "resources": {"elapsed_time": 0.2, "max_rss": 1024, "swaps": 0},
     "state": {"exit_code": 0, "pid": 42},
     "stdout": {"value": "aGkK", "encoding": "base64", "truncated": False},
     "stderr": {"value": "", "encoding": "ascii"},
@@ -546,29 +554,40 @@ def route(request: Captured, attempts: collections.Counter[str]) -> Reply:
 
     if path == "/v1/network/policies":
         if method == "POST":
+            rules = json.loads(request.body)
+            policy_uuid = SNI_POLICY_UUID if rules.get("sni") else NETWORK_POLICY_UUID
             return json_reply(
                 201,
                 {
-                    "uuid": NETWORK_POLICY_UUID,
+                    "uuid": policy_uuid,
                     "cidrs": [],
                     "domains": [],
-                    **json.loads(request.body),
+                    "sni": [],
+                    **rules,
                 },
             )
         if method == "GET":
-            return json_reply(
-                200,
+            policies = [
                 {
-                    "policies": [
-                        {
-                            "uuid": NETWORK_POLICY_UUID,
-                            "created_at": CREATED_AT,
-                            "tags": [NETWORK_TAG["tag"]],
-                            "summary": {"cidrs": 1, "domains": 1},
-                        }
-                    ]
-                },
-            )
+                    "uuid": NETWORK_POLICY_UUID,
+                    "created_at": CREATED_AT,
+                    "tags": [NETWORK_TAG["tag"]],
+                    "summary": {"cidrs": 1, "domains": 1, "sni": 0},
+                }
+            ]
+            if "search" not in query:
+                policies.append(
+                    {
+                        "uuid": SNI_POLICY_UUID,
+                        "created_at": CREATED_AT,
+                        "tags": [],
+                        "summary": {"cidrs": 0, "domains": 0, "sni": 1},
+                    }
+                )
+            return json_reply(200, {"policies": policies})
+
+    if path == f"/v1/network/policies/{SNI_POLICY_UUID}" and method == "GET":
+        return json_reply(200, SNI_POLICY)
 
     if path == f"/v1/network/policies/{NETWORK_POLICY_UUID}":
         if method == "GET":

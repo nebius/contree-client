@@ -147,6 +147,14 @@ class UseCaseDouble(testing.ContreeClient):
             models.InstanceSpawnResponse.from_dict({"uuid": OP_UUID}),
         )
         self.mock("get_operation_status", OPERATION)
+        policy = models.NetworkPolicy(
+            uuid="00000000-0000-0000-0000-000000000443",
+            cidrs=[],
+            domains=[],
+            sni=[models.NetworkPolicySNIRule(domain="example.com")],
+        )
+        self.mock("create_network_policy", policy)
+        self.mock("get_network_policy", policy)
         self.mock("iter_operation_events", EVENTS)
         self.mock(
             "upload_file",
@@ -216,6 +224,29 @@ from contree_client import RetryPolicy
 
 client = ContreeClient.from_profile(retry=RetryPolicy())
 ```
+
+Create and read a policy that allows TLS connections to `example.com` on TCP
+port 443. SNI rules take only a domain. When the effective policy contains
+SNI rules, every connection to TCP port 443 requires a matching TLS server name.
+
+<!-- name: test_readme_use_cases -->
+```python
+from contree_client import NetworkPolicySNIRule
+
+policy = client.create_network_policy(sni=[NetworkPolicySNIRule(domain="example.com")])
+fetched = client.get_network_policy(policy.uuid)
+assert fetched.sni is not ...
+assert fetched.sni[0].domain == "example.com"
+```
+
+You can also pass `sni=[{"domain": "example.com"}]` at runtime. Use
+`NetworkPolicySNIRule` for static type checking. Omitting `sni` leaves it
+out of the request.
+
+Servers with SNI support return `policy.sni=[]` and `summary.sni=0` for
+policies without SNI rules. Older servers omit these fields. In Python,
+both attributes then have the value `...` (Ellipsis), and `to_dict()`
+leaves them out.
 
 Stage files into the sandbox:
 

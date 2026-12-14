@@ -256,8 +256,14 @@ Requests still use `InstanceNetworking`. The `Networking` fields of
 `EffectivePolicy`. Update code that explicitly assigns the old response type.
 
 Selecting no policies allows all IPv4 and global-unicast IPv6 destinations.
-Policies may contain CIDR rules, domain rules, or both. Selecting only policies
-with both `cidrs` and `domains` empty denies all network traffic.
+Policies may contain CIDR, domain, and SNI rules. Selecting only policies with
+all three groups empty denies all network traffic. Each `NetworkPolicySNIRule`
+takes only a `Domain`. When the effective policy contains SNI rules, all TCP
+connections to port 443 require a matching TLS server name.
+
+Use `policy.SNI.Value()` and `item.Summary.SNI.Value()` to read the rules and
+count. The second return value is false when an older server omits the field.
+An empty list and a zero count both return true for presence.
 
 ## Files and images
 

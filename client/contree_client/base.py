@@ -50,6 +50,7 @@ from .models import (
     NetworkPolicyCIDRRule,
     NetworkPolicyDomainRule,
     NetworkPolicyListResponse,
+    NetworkPolicySNIRule,
     NetworkPolicyTag,
     OperationEvent,
     OperationResponse,
@@ -657,8 +658,6 @@ class ContreeSyncClient(ContreeClientBase, ABC):
 
         Returns policies in your namespace and the shared namespace. Deleted
         policies are excluded.
-        Reusing or restoring a policy does not change its creation time or
-        listing position.
         Each entry contains the policy UUID, creation timestamp, accessible
         tags, and a summary
         with the number of IP rules. Tags are sorted by name. Your tag takes
@@ -724,6 +723,7 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         *,
         cidrs: list[NetworkPolicyCIDRRule] | EllipsisType = ...,
         domains: list[NetworkPolicyDomainRule] | EllipsisType = ...,
+        sni: list[NetworkPolicySNIRule] | EllipsisType = ...,
     ) -> NetworkPolicy:
         """Create a network policy.
 
@@ -732,20 +732,23 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         new policy to change them.
         The response contains the normalized rules.
 
-        Equivalent normalized policies in the same namespace reuse the same
-        UUID, including
-        concurrent requests. The UUID is UUIDv5 derived from the namespace and
-        the normalized policy hash.
-        Submitting a deleted policy again restores it without restoring its
-        former tags.
+        If the normalized rules match an existing policy in the caller's
+        namespace, the response
+        may reuse that policy's UUID.
+        If a deleted policy is reused, it is restored without its former tags.
 
         Args:
             cidrs: CIDR permissions. Omitted or empty means no CIDR
                 permissions.
             domains: Domain permissions. Omitted or empty means no domain
                 permissions.
+            sni: Lease-provisioned TLS server-name rules that enable
+                mandatory passthrough filtering on TCP port 443; requires
+                the NetD SNI proxy.
         """
-        spec = operations.build_create_network_policy(cidrs=cidrs, domains=domains)
+        spec = operations.build_create_network_policy(
+            cidrs=cidrs, domains=domains, sni=sni
+        )
         self.log_request(spec)
         response = self.call(spec)
         self.log_response(spec, response)
@@ -1245,6 +1248,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         command: str | None | EllipsisType = ...,
         keep_alive: bool | EllipsisType = ...,
         disposable: bool | EllipsisType = ...,
+        swap: bool | EllipsisType = ...,
+        swap_ratio: float | EllipsisType = ...,
         hostname: str | EllipsisType = ...,
         args: list[str] | None | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
@@ -1308,8 +1313,12 @@ class ContreeSyncClient(ContreeClientBase, ABC):
                 stored, even when the request sets false. The instance
                 timeout still limits its lifetime. Subprocess requests
                 continue to require a command.
-            disposable: Creates a disposable execution environment no any
-                state will be saved.
+            disposable: Discard root filesystem changes when the instance
+                stops. Guest fsync() does not guarantee that these writes
+                survive a host crash.
+            swap: Enable compressed RAM swap inside the guest VM.
+            swap_ratio: Logical swap capacity as a fraction of usable guest
+                RAM. Applies when swap is true.
             hostname: Hostname to set when execution. Example:
                 ``container-name``.
             args: Arguments to pass to the command if shell is false.
@@ -1380,6 +1389,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
             command=command,
             keep_alive=keep_alive,
             disposable=disposable,
+            swap=swap,
+            swap_ratio=swap_ratio,
             hostname=hostname,
             args=args,
             shell=shell,
@@ -1806,11 +1817,9 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         VM: this endpoint requires a running operation (EXECUTING or
         ASSIGNED) and reuses the existing VM.
 
-        The body is an ``ExecSpec`` — process-execution fields only.
-        VM-level concerns (``image``, ``hostname``,
-        ``files``, ``disposable``, ``preserve_env``) are not
-        accepted here; they were set when the parent operation was
-        created.
+        The body is an ``ExecSpec`` with process-execution fields.
+        Set VM-level fields (``image``, ``hostname``, ``files``, ``disposable``,
+        ``preserve_env``, ``swap``, ``swap_ratio``) when creating the operation.
 
         The command must be a nonempty string, including when ``shell=true``.
         Omitted, null, or empty commands and any supplied ``keep_alive`` field
@@ -1831,6 +1840,8 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         accepted for a subprocess. Limits cannot be changed through this
         API. Guest root can modify limits; these limits do not
         provide security isolation between processes in one VM.
+        Set ``resources_limits.swap`` to false to disable swap for this process
+        tree. By default the tree can use swap when the operation enables it.
 
         The required permission follows the parent instance:
         ``SPAWN_DISPOSABLE`` when it was spawned with ``disposable=true``,
@@ -1955,15 +1966,25 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         default
         SIGKILL terminates its entire command cgroup subtree, including
         detached descendants. SIGTERM is queued to a frozen snapshot of that
-        subtree, then the previous freeze state is restored. Both signals
-        remain available after the leader exits while descendants remain.
+        subtree, then the previous freeze state is restored.
         Other signals retain process-group scope and require a live command
         handle.
 
-        SIGTERM does not guarantee exit: a process can handle or ignore it.
-        It is not escalated to SIGKILL, and processes created by later signal
-        handlers are outside the snapshot. A previously frozen cgroup stays
-        frozen. Normal leader exit does not terminate background descendants.
+        A process can handle or ignore SIGTERM. Sending SIGTERM starts no
+        escalation timer while the command leader is alive. Processes created by
+        signal handlers after dispatch are outside the snapshot. A previously
+        frozen cgroup stays frozen.
+
+        When the command leader exits, including in response to SIGTERM, the
+        guest closes stdin. If the command's cgroup still has descendants, the
+        guest sends SIGTERM unless it already sent it. Descendants have up to
+        one second from the first successful TERM dispatch to exit. If that
+        deadline has passed when the leader exits, the guest sends SIGKILL
+        immediately. Otherwise it waits until the cgroup is empty or the
+        deadline
+        expires, then sends SIGKILL to any survivors. If TERM dispatch fails,
+        the guest attempts SIGKILL immediately. It drains stdout and stderr and
+        reports the leader's exit status.
 
         Termination is observable, not returned: the leader's
         ``exit`` event lands in the event log and
@@ -2015,12 +2036,10 @@ class ContreeSyncClient(ContreeClientBase, ABC):
         concurrent requests to the same spid are safe but their order
         is unspecified.
 
-        After ``wait`` completes, stdin is closed. While background descendants
-        keep the SPID registered, a close-only request returns 204 and a
-        nonempty write returns 409. Closing an already closed pipe is
-        idempotent while the SPID remains registered. Once the process tree
-        is removed from the registry, both requests return 404. The retained
-        SPID remains available for TERM and KILL of surviving descendants.
+        The guest closes stdin when the command leader exits. While the SPID
+        remains registered, a close-only request on a closed pipe returns 204
+        and a nonempty write returns 409. Both requests return 404 after
+        cleanup.
 
         A 504 means the guest write timed out mid-call — the chunk may
         or may not have been delivered (e.g. the process stopped
@@ -3182,8 +3201,6 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
 
         Returns policies in your namespace and the shared namespace. Deleted
         policies are excluded.
-        Reusing or restoring a policy does not change its creation time or
-        listing position.
         Each entry contains the policy UUID, creation timestamp, accessible
         tags, and a summary
         with the number of IP rules. Tags are sorted by name. Your tag takes
@@ -3249,6 +3266,7 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         *,
         cidrs: list[NetworkPolicyCIDRRule] | EllipsisType = ...,
         domains: list[NetworkPolicyDomainRule] | EllipsisType = ...,
+        sni: list[NetworkPolicySNIRule] | EllipsisType = ...,
     ) -> NetworkPolicy:
         """Create a network policy.
 
@@ -3257,20 +3275,23 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         new policy to change them.
         The response contains the normalized rules.
 
-        Equivalent normalized policies in the same namespace reuse the same
-        UUID, including
-        concurrent requests. The UUID is UUIDv5 derived from the namespace and
-        the normalized policy hash.
-        Submitting a deleted policy again restores it without restoring its
-        former tags.
+        If the normalized rules match an existing policy in the caller's
+        namespace, the response
+        may reuse that policy's UUID.
+        If a deleted policy is reused, it is restored without its former tags.
 
         Args:
             cidrs: CIDR permissions. Omitted or empty means no CIDR
                 permissions.
             domains: Domain permissions. Omitted or empty means no domain
                 permissions.
+            sni: Lease-provisioned TLS server-name rules that enable
+                mandatory passthrough filtering on TCP port 443; requires
+                the NetD SNI proxy.
         """
-        spec = operations.build_create_network_policy(cidrs=cidrs, domains=domains)
+        spec = operations.build_create_network_policy(
+            cidrs=cidrs, domains=domains, sni=sni
+        )
         self.log_request(spec)
         response = await self.call(spec)
         self.log_response(spec, response)
@@ -3774,6 +3795,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         command: str | None | EllipsisType = ...,
         keep_alive: bool | EllipsisType = ...,
         disposable: bool | EllipsisType = ...,
+        swap: bool | EllipsisType = ...,
+        swap_ratio: float | EllipsisType = ...,
         hostname: str | EllipsisType = ...,
         args: list[str] | None | EllipsisType = ...,
         shell: bool | EllipsisType = ...,
@@ -3837,8 +3860,12 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
                 stored, even when the request sets false. The instance
                 timeout still limits its lifetime. Subprocess requests
                 continue to require a command.
-            disposable: Creates a disposable execution environment no any
-                state will be saved.
+            disposable: Discard root filesystem changes when the instance
+                stops. Guest fsync() does not guarantee that these writes
+                survive a host crash.
+            swap: Enable compressed RAM swap inside the guest VM.
+            swap_ratio: Logical swap capacity as a fraction of usable guest
+                RAM. Applies when swap is true.
             hostname: Hostname to set when execution. Example:
                 ``container-name``.
             args: Arguments to pass to the command if shell is false.
@@ -3909,6 +3936,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
             command=command,
             keep_alive=keep_alive,
             disposable=disposable,
+            swap=swap,
+            swap_ratio=swap_ratio,
             hostname=hostname,
             args=args,
             shell=shell,
@@ -4335,11 +4364,9 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         VM: this endpoint requires a running operation (EXECUTING or
         ASSIGNED) and reuses the existing VM.
 
-        The body is an ``ExecSpec`` — process-execution fields only.
-        VM-level concerns (``image``, ``hostname``,
-        ``files``, ``disposable``, ``preserve_env``) are not
-        accepted here; they were set when the parent operation was
-        created.
+        The body is an ``ExecSpec`` with process-execution fields.
+        Set VM-level fields (``image``, ``hostname``, ``files``, ``disposable``,
+        ``preserve_env``, ``swap``, ``swap_ratio``) when creating the operation.
 
         The command must be a nonempty string, including when ``shell=true``.
         Omitted, null, or empty commands and any supplied ``keep_alive`` field
@@ -4360,6 +4387,8 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         accepted for a subprocess. Limits cannot be changed through this
         API. Guest root can modify limits; these limits do not
         provide security isolation between processes in one VM.
+        Set ``resources_limits.swap`` to false to disable swap for this process
+        tree. By default the tree can use swap when the operation enables it.
 
         The required permission follows the parent instance:
         ``SPAWN_DISPOSABLE`` when it was spawned with ``disposable=true``,
@@ -4486,15 +4515,25 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         default
         SIGKILL terminates its entire command cgroup subtree, including
         detached descendants. SIGTERM is queued to a frozen snapshot of that
-        subtree, then the previous freeze state is restored. Both signals
-        remain available after the leader exits while descendants remain.
+        subtree, then the previous freeze state is restored.
         Other signals retain process-group scope and require a live command
         handle.
 
-        SIGTERM does not guarantee exit: a process can handle or ignore it.
-        It is not escalated to SIGKILL, and processes created by later signal
-        handlers are outside the snapshot. A previously frozen cgroup stays
-        frozen. Normal leader exit does not terminate background descendants.
+        A process can handle or ignore SIGTERM. Sending SIGTERM starts no
+        escalation timer while the command leader is alive. Processes created by
+        signal handlers after dispatch are outside the snapshot. A previously
+        frozen cgroup stays frozen.
+
+        When the command leader exits, including in response to SIGTERM, the
+        guest closes stdin. If the command's cgroup still has descendants, the
+        guest sends SIGTERM unless it already sent it. Descendants have up to
+        one second from the first successful TERM dispatch to exit. If that
+        deadline has passed when the leader exits, the guest sends SIGKILL
+        immediately. Otherwise it waits until the cgroup is empty or the
+        deadline
+        expires, then sends SIGKILL to any survivors. If TERM dispatch fails,
+        the guest attempts SIGKILL immediately. It drains stdout and stderr and
+        reports the leader's exit status.
 
         Termination is observable, not returned: the leader's
         ``exit`` event lands in the event log and
@@ -4546,12 +4585,10 @@ class ContreeAsyncClient(ContreeClientBase, ABC):
         concurrent requests to the same spid are safe but their order
         is unspecified.
 
-        After ``wait`` completes, stdin is closed. While background descendants
-        keep the SPID registered, a close-only request returns 204 and a
-        nonempty write returns 409. Closing an already closed pipe is
-        idempotent while the SPID remains registered. Once the process tree
-        is removed from the registry, both requests return 404. The retained
-        SPID remains available for TERM and KILL of surviving descendants.
+        The guest closes stdin when the command leader exits. While the SPID
+        remains registered, a close-only request on a closed pipe returns 204
+        and a nonempty write returns 409. Both requests return 404 after
+        cleanup.
 
         A 504 means the guest write timed out mid-call — the chunk may
         or may not have been delivered (e.g. the process stopped

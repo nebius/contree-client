@@ -99,6 +99,9 @@ wire, an explicit `null` is sent as JSON null. Timestamps become
   `decodeStream()` decode payloads that may be typed or raw.
 - `OperationResponse.metadata` is discriminated by `kind`:
   `OperationInstanceMetadata` or `ImageImportMetadata`.
+- `NetworkPolicy.sni` and `NetworkPolicyListItemSummary.sni` are `undefined`
+  when an older server omits them. Servers with SNI support return `[]` and
+  `0` for a policy with no SNI rules.
 - `OperationEvent.data` is discriminated by `event.type`
   (`EventDataStream`, `EventDataExit`, `EventDataCompletion`, ...);
   unknown payloads stay plain objects.

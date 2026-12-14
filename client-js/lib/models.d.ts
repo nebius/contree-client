@@ -14,6 +14,7 @@ export type OperationEventType =
   | "shutdown"
   | "inspect"
   | "file_upload"
+  | "vty_attach"
   | "completion";
 
 export declare const OPERATION_EVENT_TYPES: readonly OperationEventType[];
@@ -266,6 +267,7 @@ export declare class InstanceResourcesLimits {
   memoryMib?: number | null;
   memoryHardMib?: number | null;
   addressSpaceMib?: number | null;
+  swap?: boolean;
   maxLayerBytes?: number;
   constructor(fields?: {
     cpu?: number | null;
@@ -273,6 +275,7 @@ export declare class InstanceResourcesLimits {
     memoryMib?: number | null;
     memoryHardMib?: number | null;
     addressSpaceMib?: number | null;
+    swap?: boolean | null;
     maxLayerBytes?: number | null;
   });
   static fromWire(data: Record<string, unknown>): InstanceResourcesLimits;
@@ -284,11 +287,13 @@ export declare class ProcessResourcesLimits {
   memoryMib?: number | null;
   memoryHardMib?: number | null;
   addressSpaceMib?: number | null;
+  swap?: boolean;
   constructor(fields?: {
     cpu?: number | null;
     memoryMib?: number | null;
     memoryHardMib?: number | null;
     addressSpaceMib?: number | null;
+    swap?: boolean | null;
   });
   static fromWire(data: Record<string, unknown>): ProcessResourcesLimits;
   toWire(): Record<string, unknown>;
@@ -328,12 +333,21 @@ export declare class NetworkPolicyDomainRule {
   toWire(): Record<string, unknown>;
 }
 
+export declare class NetworkPolicySNIRule {
+  domain: string;
+  constructor(fields?: { domain?: string });
+  static fromWire(data: Record<string, unknown>): NetworkPolicySNIRule;
+  toWire(): Record<string, unknown>;
+}
+
 export declare class NetworkPolicyCreateRequest {
   cidrs?: NetworkPolicyCIDRRule[];
   domains?: NetworkPolicyDomainRule[];
+  sni?: NetworkPolicySNIRule[];
   constructor(fields?: {
     cidrs?: NetworkPolicyCIDRRule[] | null;
     domains?: NetworkPolicyDomainRule[] | null;
+    sni?: NetworkPolicySNIRule[] | null;
   });
   static fromWire(data: Record<string, unknown>): NetworkPolicyCreateRequest;
   toWire(): Record<string, unknown>;
@@ -364,10 +378,12 @@ export declare class NetworkPolicy {
   uuid: string;
   cidrs: NetworkPolicyCIDRRule[];
   domains: NetworkPolicyDomainRule[];
+  sni?: NetworkPolicySNIRule[];
   constructor(fields?: {
     uuid?: string;
     cidrs?: NetworkPolicyCIDRRule[];
     domains?: NetworkPolicyDomainRule[];
+    sni?: NetworkPolicySNIRule[] | null;
   });
   static fromWire(data: Record<string, unknown>): NetworkPolicy;
   toWire(): Record<string, unknown>;
@@ -376,7 +392,12 @@ export declare class NetworkPolicy {
 export declare class NetworkPolicyListItemSummary {
   cidrs: number;
   domains: number;
-  constructor(fields?: { cidrs?: number; domains?: number });
+  sni?: number;
+  constructor(fields?: {
+    cidrs?: number;
+    domains?: number;
+    sni?: number | null;
+  });
   static fromWire(data: Record<string, unknown>): NetworkPolicyListItemSummary;
   toWire(): Record<string, unknown>;
 }
@@ -452,6 +473,8 @@ export declare class InstanceSpawnRequest {
   command?: string | null;
   keepAlive?: boolean;
   disposable?: boolean;
+  swap?: boolean;
+  swapRatio?: number;
   hostname?: string;
   args?: string[] | null;
   shell?: boolean;
@@ -472,6 +495,8 @@ export declare class InstanceSpawnRequest {
     command?: string | null;
     keepAlive?: boolean | null;
     disposable?: boolean | null;
+    swap?: boolean | null;
+    swapRatio?: number | null;
     hostname?: string | null;
     args?: string[] | null;
     shell?: boolean | null;
@@ -493,6 +518,7 @@ export declare class InstanceSpawnRequest {
 }
 
 export declare class InstanceResultResources {
+  swaps: number;
   blockInput?: number;
   blockOutput?: number;
   cost?: number;
@@ -504,12 +530,14 @@ export declare class InstanceResultResources {
   pageFaultsIo?: number;
   sharedMemory?: number;
   signals?: number;
-  swaps?: number;
+  swapPageIn?: number;
+  swapPageOut?: number;
   systemCpuTime?: number;
   unsharedMemory?: number;
   userCpuTime?: number;
   voluntarySwitches?: number;
   constructor(fields?: {
+    swaps?: number;
     blockInput?: number | null;
     blockOutput?: number | null;
     cost?: number | null;
@@ -521,7 +549,8 @@ export declare class InstanceResultResources {
     pageFaultsIo?: number | null;
     sharedMemory?: number | null;
     signals?: number | null;
-    swaps?: number | null;
+    swapPageIn?: number | null;
+    swapPageOut?: number | null;
     systemCpuTime?: number | null;
     unsharedMemory?: number | null;
     userCpuTime?: number | null;
@@ -589,6 +618,8 @@ export declare class InstanceSpawnResponse {
   timeout?: number;
   truncateOutputAt?: number;
   disposable?: boolean;
+  swap?: boolean;
+  swapRatio?: number;
   files?: Record<string, FileSpec>;
   result?: InstanceResult | null;
   constructor(fields?: {
@@ -611,6 +642,8 @@ export declare class InstanceSpawnResponse {
     timeout?: number | null;
     truncateOutputAt?: number | null;
     disposable?: boolean | null;
+    swap?: boolean | null;
+    swapRatio?: number | null;
     files?: Record<string, FileSpec> | null;
     result?: InstanceResult | null;
   });
@@ -652,6 +685,8 @@ export declare class OperationInstanceMetadata {
   command?: string | null;
   keepAlive?: boolean;
   disposable?: boolean;
+  swap?: boolean;
+  swapRatio?: number;
   hostname?: string;
   args?: string[] | null;
   shell?: boolean;
@@ -673,6 +708,8 @@ export declare class OperationInstanceMetadata {
     command?: string | null;
     keepAlive?: boolean | null;
     disposable?: boolean | null;
+    swap?: boolean | null;
+    swapRatio?: number | null;
     hostname?: string | null;
     args?: string[] | null;
     shell?: boolean | null;
@@ -931,6 +968,14 @@ export declare class EventDataFileUpload {
   toWire(): Record<string, unknown>;
 }
 
+export declare class EventDataVtyAttach {
+  slot: number;
+  resumed: boolean;
+  constructor(fields?: { slot?: number; resumed?: boolean });
+  static fromWire(data: Record<string, unknown>): EventDataVtyAttach;
+  toWire(): Record<string, unknown>;
+}
+
 export declare class EventDataInit {
   startedAt: Date;
   runtimePath: string;
@@ -1039,6 +1084,8 @@ export declare class EventResources {
   ipcMsgsSent: number;
   ipcMsgsReceived: number;
   signalsReceived: number;
+  swapPageIn?: number;
+  swapPageOut?: number;
   constructor(fields?: {
     userTimeUs?: number;
     sysTimeUs?: number;
@@ -1055,6 +1102,8 @@ export declare class EventResources {
     ipcMsgsSent?: number;
     ipcMsgsReceived?: number;
     signalsReceived?: number;
+    swapPageIn?: number | null;
+    swapPageOut?: number | null;
   });
   static fromWire(data: Record<string, unknown>): EventResources;
   toWire(): Record<string, unknown>;
@@ -1163,12 +1212,27 @@ export declare class EventDataNetwork {
   toWire(): Record<string, unknown>;
 }
 
+export declare class EventDataShutdownResources {
+  swaps?: number;
+  swapPageIn?: number;
+  swapPageOut?: number;
+  constructor(fields?: {
+    swaps?: number | null;
+    swapPageIn?: number | null;
+    swapPageOut?: number | null;
+  });
+  static fromWire(data: Record<string, unknown>): EventDataShutdownResources;
+  toWire(): Record<string, unknown>;
+}
+
 export declare class EventDataShutdown {
   stoppedAt: Date;
   reason: "job_complete" | "timeout" | "spawn_failed" | "signal";
+  resources?: EventDataShutdownResources;
   constructor(fields?: {
     stoppedAt?: Date;
     reason?: "job_complete" | "timeout" | "spawn_failed" | "signal";
+    resources?: EventDataShutdownResources | null;
   });
   static fromWire(data: Record<string, unknown>): EventDataShutdown;
   toWire(): Record<string, unknown>;
@@ -1214,7 +1278,8 @@ export type EventData =
   | EventDataSizeCap
   | EventDataSpawn
   | EventDataStream
-  | EventDataTruncated;
+  | EventDataTruncated
+  | EventDataVtyAttach;
 
 export declare const EVENT_DATA_PARSERS: Record<
   string,

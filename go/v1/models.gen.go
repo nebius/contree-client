@@ -252,6 +252,7 @@ const (
 	OperationEventTypeShutdown   OperationEventType = "shutdown"
 	OperationEventTypeInspect    OperationEventType = "inspect"
 	OperationEventTypeFileUpload OperationEventType = "file_upload"
+	OperationEventTypeVtyAttach  OperationEventType = "vty_attach"
 	OperationEventTypeCompletion OperationEventType = "completion"
 )
 
@@ -1836,12 +1837,13 @@ type InstanceResourcesLimits struct {
 	MemoryMib       Optional[int64] `json:"memory_mib"`
 	MemoryHardMib   Optional[int64] `json:"memory_hard_mib"`
 	AddressSpaceMib Optional[int64] `json:"address_space_mib"`
+	Swap            Optional[bool]  `json:"swap"`
 	MaxLayerBytes   Optional[int64] `json:"max_layer_bytes"`
 }
 
 // MarshalJSON encodes InstanceResourcesLimits with exact wire names.
 func (m InstanceResourcesLimits) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 6)
+	object := make(map[string]json.RawMessage, 7)
 	if m.CPU.IsSet() {
 		if err := putJSONField(object, "cpu", m.CPU); err != nil {
 			return nil, fmt.Errorf("marshal InstanceResourcesLimits.cpu: %w", err)
@@ -1865,6 +1867,11 @@ func (m InstanceResourcesLimits) MarshalJSON() ([]byte, error) {
 	if m.AddressSpaceMib.IsSet() {
 		if err := putJSONField(object, "address_space_mib", m.AddressSpaceMib); err != nil {
 			return nil, fmt.Errorf("marshal InstanceResourcesLimits.address_space_mib: %w", err)
+		}
+	}
+	if m.Swap.IsSet() {
+		if err := putJSONField(object, "swap", m.Swap); err != nil {
+			return nil, fmt.Errorf("marshal InstanceResourcesLimits.swap: %w", err)
 		}
 	}
 	if m.MaxLayerBytes.IsSet() {
@@ -1918,6 +1925,12 @@ func (m *InstanceResourcesLimits) UnmarshalJSON(data []byte) error {
 			return fmt.Errorf("unmarshal InstanceResourcesLimits.address_space_mib: %w", err)
 		}
 	}
+	rawSwap, ok := object["swap"]
+	if ok {
+		if err := json.Unmarshal(rawSwap, &decoded.Swap); err != nil {
+			return fmt.Errorf("unmarshal InstanceResourcesLimits.swap: %w", err)
+		}
+	}
 	rawMaxLayerBytes, ok := object["max_layer_bytes"]
 	if ok {
 		if err := json.Unmarshal(rawMaxLayerBytes, &decoded.MaxLayerBytes); err != nil {
@@ -1934,11 +1947,12 @@ type ProcessResourcesLimits struct {
 	MemoryMib       Optional[int64] `json:"memory_mib"`
 	MemoryHardMib   Optional[int64] `json:"memory_hard_mib"`
 	AddressSpaceMib Optional[int64] `json:"address_space_mib"`
+	Swap            Optional[bool]  `json:"swap"`
 }
 
 // MarshalJSON encodes ProcessResourcesLimits with exact wire names.
 func (m ProcessResourcesLimits) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 4)
+	object := make(map[string]json.RawMessage, 5)
 	if m.CPU.IsSet() {
 		if err := putJSONField(object, "cpu", m.CPU); err != nil {
 			return nil, fmt.Errorf("marshal ProcessResourcesLimits.cpu: %w", err)
@@ -1957,6 +1971,11 @@ func (m ProcessResourcesLimits) MarshalJSON() ([]byte, error) {
 	if m.AddressSpaceMib.IsSet() {
 		if err := putJSONField(object, "address_space_mib", m.AddressSpaceMib); err != nil {
 			return nil, fmt.Errorf("marshal ProcessResourcesLimits.address_space_mib: %w", err)
+		}
+	}
+	if m.Swap.IsSet() {
+		if err := putJSONField(object, "swap", m.Swap); err != nil {
+			return nil, fmt.Errorf("marshal ProcessResourcesLimits.swap: %w", err)
 		}
 	}
 	return json.Marshal(object)
@@ -1997,6 +2016,12 @@ func (m *ProcessResourcesLimits) UnmarshalJSON(data []byte) error {
 	if ok {
 		if err := json.Unmarshal(rawAddressSpaceMib, &decoded.AddressSpaceMib); err != nil {
 			return fmt.Errorf("unmarshal ProcessResourcesLimits.address_space_mib: %w", err)
+		}
+	}
+	rawSwap, ok := object["swap"]
+	if ok {
+		if err := json.Unmarshal(rawSwap, &decoded.Swap); err != nil {
+			return fmt.Errorf("unmarshal ProcessResourcesLimits.swap: %w", err)
 		}
 	}
 	*m = decoded
@@ -2188,15 +2213,57 @@ func (m *NetworkPolicyDomainRule) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// NetworkPolicySNIRule is generated from the NetworkPolicySNIRule schema.
+type NetworkPolicySNIRule struct {
+	Domain string `json:"domain"`
+}
+
+// MarshalJSON encodes NetworkPolicySNIRule with exact wire names.
+func (m NetworkPolicySNIRule) MarshalJSON() ([]byte, error) {
+	object := make(map[string]json.RawMessage, 1)
+	if err := putJSONField(object, "domain", m.Domain); err != nil {
+		return nil, fmt.Errorf("marshal NetworkPolicySNIRule.domain: %w", err)
+	}
+	return json.Marshal(object)
+}
+
+// UnmarshalJSON decodes NetworkPolicySNIRule and checks required fields.
+func (m *NetworkPolicySNIRule) UnmarshalJSON(data []byte) error {
+	if m == nil {
+		return fmt.Errorf("unmarshal NetworkPolicySNIRule into nil receiver")
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return fmt.Errorf("unmarshal NetworkPolicySNIRule: %w", err)
+	}
+	if object == nil {
+		return fmt.Errorf("NetworkPolicySNIRule must be a JSON object")
+	}
+	var decoded NetworkPolicySNIRule
+	rawDomain, ok := object["domain"]
+	if !ok {
+		return fmt.Errorf("missing required field domain")
+	}
+	if isJSONNull(rawDomain) {
+		return fmt.Errorf("field domain must not be null")
+	}
+	if err := json.Unmarshal(rawDomain, &decoded.Domain); err != nil {
+		return fmt.Errorf("unmarshal NetworkPolicySNIRule.domain: %w", err)
+	}
+	*m = decoded
+	return nil
+}
+
 // NetworkPolicyCreateRequest is generated from the NetworkPolicyCreateRequest schema.
 type NetworkPolicyCreateRequest struct {
 	Cidrs   Optional[[]NetworkPolicyCidrRule]   `json:"cidrs"`
 	Domains Optional[[]NetworkPolicyDomainRule] `json:"domains"`
+	SNI     Optional[[]NetworkPolicySNIRule]    `json:"sni"`
 }
 
 // MarshalJSON encodes NetworkPolicyCreateRequest with exact wire names.
 func (m NetworkPolicyCreateRequest) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 2)
+	object := make(map[string]json.RawMessage, 3)
 	if m.Cidrs.IsSet() {
 		if err := putJSONField(object, "cidrs", m.Cidrs); err != nil {
 			return nil, fmt.Errorf("marshal NetworkPolicyCreateRequest.cidrs: %w", err)
@@ -2205,6 +2272,11 @@ func (m NetworkPolicyCreateRequest) MarshalJSON() ([]byte, error) {
 	if m.Domains.IsSet() {
 		if err := putJSONField(object, "domains", m.Domains); err != nil {
 			return nil, fmt.Errorf("marshal NetworkPolicyCreateRequest.domains: %w", err)
+		}
+	}
+	if m.SNI.IsSet() {
+		if err := putJSONField(object, "sni", m.SNI); err != nil {
+			return nil, fmt.Errorf("marshal NetworkPolicyCreateRequest.sni: %w", err)
 		}
 	}
 	return json.Marshal(object)
@@ -2233,6 +2305,12 @@ func (m *NetworkPolicyCreateRequest) UnmarshalJSON(data []byte) error {
 	if ok {
 		if err := json.Unmarshal(rawDomains, &decoded.Domains); err != nil {
 			return fmt.Errorf("unmarshal NetworkPolicyCreateRequest.domains: %w", err)
+		}
+	}
+	rawSNI, ok := object["sni"]
+	if ok {
+		if err := json.Unmarshal(rawSNI, &decoded.SNI); err != nil {
+			return fmt.Errorf("unmarshal NetworkPolicyCreateRequest.sni: %w", err)
 		}
 	}
 	*m = decoded
@@ -2359,14 +2437,15 @@ func (m *NetworkPolicyTag) UnmarshalJSON(data []byte) error {
 
 // NetworkPolicy is generated from the NetworkPolicy schema.
 type NetworkPolicy struct {
-	UUID    string                    `json:"uuid"`
-	Cidrs   []NetworkPolicyCidrRule   `json:"cidrs"`
-	Domains []NetworkPolicyDomainRule `json:"domains"`
+	UUID    string                           `json:"uuid"`
+	Cidrs   []NetworkPolicyCidrRule          `json:"cidrs"`
+	Domains []NetworkPolicyDomainRule        `json:"domains"`
+	SNI     Optional[[]NetworkPolicySNIRule] `json:"sni"`
 }
 
 // MarshalJSON encodes NetworkPolicy with exact wire names.
 func (m NetworkPolicy) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 3)
+	object := make(map[string]json.RawMessage, 4)
 	if err := putJSONField(object, "uuid", m.UUID); err != nil {
 		return nil, fmt.Errorf("marshal NetworkPolicy.uuid: %w", err)
 	}
@@ -2381,6 +2460,11 @@ func (m NetworkPolicy) MarshalJSON() ([]byte, error) {
 	}
 	if err := putJSONField(object, "domains", m.Domains); err != nil {
 		return nil, fmt.Errorf("marshal NetworkPolicy.domains: %w", err)
+	}
+	if m.SNI.IsSet() {
+		if err := putJSONField(object, "sni", m.SNI); err != nil {
+			return nil, fmt.Errorf("marshal NetworkPolicy.sni: %w", err)
+		}
 	}
 	return json.Marshal(object)
 }
@@ -2428,24 +2512,36 @@ func (m *NetworkPolicy) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(rawDomains, &decoded.Domains); err != nil {
 		return fmt.Errorf("unmarshal NetworkPolicy.domains: %w", err)
 	}
+	rawSNI, ok := object["sni"]
+	if ok {
+		if err := json.Unmarshal(rawSNI, &decoded.SNI); err != nil {
+			return fmt.Errorf("unmarshal NetworkPolicy.sni: %w", err)
+		}
+	}
 	*m = decoded
 	return nil
 }
 
 // NetworkPolicyListItemSummary is generated from the NetworkPolicyListItemSummary schema.
 type NetworkPolicyListItemSummary struct {
-	Cidrs   int64 `json:"cidrs"`
-	Domains int64 `json:"domains"`
+	Cidrs   int64           `json:"cidrs"`
+	Domains int64           `json:"domains"`
+	SNI     Optional[int64] `json:"sni"`
 }
 
 // MarshalJSON encodes NetworkPolicyListItemSummary with exact wire names.
 func (m NetworkPolicyListItemSummary) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 2)
+	object := make(map[string]json.RawMessage, 3)
 	if err := putJSONField(object, "cidrs", m.Cidrs); err != nil {
 		return nil, fmt.Errorf("marshal NetworkPolicyListItemSummary.cidrs: %w", err)
 	}
 	if err := putJSONField(object, "domains", m.Domains); err != nil {
 		return nil, fmt.Errorf("marshal NetworkPolicyListItemSummary.domains: %w", err)
+	}
+	if m.SNI.IsSet() {
+		if err := putJSONField(object, "sni", m.SNI); err != nil {
+			return nil, fmt.Errorf("marshal NetworkPolicyListItemSummary.sni: %w", err)
+		}
 	}
 	return json.Marshal(object)
 }
@@ -2482,6 +2578,12 @@ func (m *NetworkPolicyListItemSummary) UnmarshalJSON(data []byte) error {
 	}
 	if err := json.Unmarshal(rawDomains, &decoded.Domains); err != nil {
 		return fmt.Errorf("unmarshal NetworkPolicyListItemSummary.domains: %w", err)
+	}
+	rawSNI, ok := object["sni"]
+	if ok {
+		if err := json.Unmarshal(rawSNI, &decoded.SNI); err != nil {
+			return fmt.Errorf("unmarshal NetworkPolicyListItemSummary.sni: %w", err)
+		}
 	}
 	*m = decoded
 	return nil
@@ -2883,6 +2985,8 @@ type InstanceSpawnRequest struct {
 	Command          Optional[string]                  `json:"command"`
 	KeepAlive        Optional[bool]                    `json:"keep_alive"`
 	Disposable       Optional[bool]                    `json:"disposable"`
+	Swap             Optional[bool]                    `json:"swap"`
+	SwapRatio        Optional[float64]                 `json:"swap_ratio"`
 	Hostname         Optional[string]                  `json:"hostname"`
 	Image            string                            `json:"image"`
 	Args             Optional[[]string]                `json:"args"`
@@ -2903,7 +3007,7 @@ type InstanceSpawnRequest struct {
 
 // MarshalJSON encodes InstanceSpawnRequest with exact wire names.
 func (m InstanceSpawnRequest) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 19)
+	object := make(map[string]json.RawMessage, 21)
 	if m.Command.IsSet() {
 		if err := putJSONField(object, "command", m.Command); err != nil {
 			return nil, fmt.Errorf("marshal InstanceSpawnRequest.command: %w", err)
@@ -2917,6 +3021,16 @@ func (m InstanceSpawnRequest) MarshalJSON() ([]byte, error) {
 	if m.Disposable.IsSet() {
 		if err := putJSONField(object, "disposable", m.Disposable); err != nil {
 			return nil, fmt.Errorf("marshal InstanceSpawnRequest.disposable: %w", err)
+		}
+	}
+	if m.Swap.IsSet() {
+		if err := putJSONField(object, "swap", m.Swap); err != nil {
+			return nil, fmt.Errorf("marshal InstanceSpawnRequest.swap: %w", err)
+		}
+	}
+	if m.SwapRatio.IsSet() {
+		if err := putJSONField(object, "swap_ratio", m.SwapRatio); err != nil {
+			return nil, fmt.Errorf("marshal InstanceSpawnRequest.swap_ratio: %w", err)
 		}
 	}
 	if m.Hostname.IsSet() {
@@ -3029,6 +3143,18 @@ func (m *InstanceSpawnRequest) UnmarshalJSON(data []byte) error {
 	if ok {
 		if err := json.Unmarshal(rawDisposable, &decoded.Disposable); err != nil {
 			return fmt.Errorf("unmarshal InstanceSpawnRequest.disposable: %w", err)
+		}
+	}
+	rawSwap, ok := object["swap"]
+	if ok {
+		if err := json.Unmarshal(rawSwap, &decoded.Swap); err != nil {
+			return fmt.Errorf("unmarshal InstanceSpawnRequest.swap: %w", err)
+		}
+	}
+	rawSwapRatio, ok := object["swap_ratio"]
+	if ok {
+		if err := json.Unmarshal(rawSwapRatio, &decoded.SwapRatio); err != nil {
+			return fmt.Errorf("unmarshal InstanceSpawnRequest.swap_ratio: %w", err)
 		}
 	}
 	rawHostname, ok := object["hostname"]
@@ -3148,7 +3274,9 @@ type InstanceResultResources struct {
 	PageFaultsIo        Optional[int64]   `json:"page_faults_io"`
 	SharedMemory        Optional[int64]   `json:"shared_memory"`
 	Signals             Optional[int64]   `json:"signals"`
-	Swaps               Optional[int64]   `json:"swaps"`
+	Swaps               int64             `json:"swaps"`
+	SwapPageIn          Optional[int64]   `json:"swap_page_in"`
+	SwapPageOut         Optional[int64]   `json:"swap_page_out"`
 	SystemCPUTime       Optional[float64] `json:"system_cpu_time"`
 	UnsharedMemory      Optional[int64]   `json:"unshared_memory"`
 	UserCPUTime         Optional[float64] `json:"user_cpu_time"`
@@ -3157,7 +3285,7 @@ type InstanceResultResources struct {
 
 // MarshalJSON encodes InstanceResultResources with exact wire names.
 func (m InstanceResultResources) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 16)
+	object := make(map[string]json.RawMessage, 18)
 	if m.BlockInput.IsSet() {
 		if err := putJSONField(object, "block_input", m.BlockInput); err != nil {
 			return nil, fmt.Errorf("marshal InstanceResultResources.block_input: %w", err)
@@ -3213,9 +3341,17 @@ func (m InstanceResultResources) MarshalJSON() ([]byte, error) {
 			return nil, fmt.Errorf("marshal InstanceResultResources.signals: %w", err)
 		}
 	}
-	if m.Swaps.IsSet() {
-		if err := putJSONField(object, "swaps", m.Swaps); err != nil {
-			return nil, fmt.Errorf("marshal InstanceResultResources.swaps: %w", err)
+	if err := putJSONField(object, "swaps", m.Swaps); err != nil {
+		return nil, fmt.Errorf("marshal InstanceResultResources.swaps: %w", err)
+	}
+	if m.SwapPageIn.IsSet() {
+		if err := putJSONField(object, "swap_page_in", m.SwapPageIn); err != nil {
+			return nil, fmt.Errorf("marshal InstanceResultResources.swap_page_in: %w", err)
+		}
+	}
+	if m.SwapPageOut.IsSet() {
+		if err := putJSONField(object, "swap_page_out", m.SwapPageOut); err != nil {
+			return nil, fmt.Errorf("marshal InstanceResultResources.swap_page_out: %w", err)
 		}
 	}
 	if m.SystemCPUTime.IsSet() {
@@ -3321,9 +3457,25 @@ func (m *InstanceResultResources) UnmarshalJSON(data []byte) error {
 		}
 	}
 	rawSwaps, ok := object["swaps"]
+	if !ok {
+		return fmt.Errorf("missing required field swaps")
+	}
+	if isJSONNull(rawSwaps) {
+		return fmt.Errorf("field swaps must not be null")
+	}
+	if err := json.Unmarshal(rawSwaps, &decoded.Swaps); err != nil {
+		return fmt.Errorf("unmarshal InstanceResultResources.swaps: %w", err)
+	}
+	rawSwapPageIn, ok := object["swap_page_in"]
 	if ok {
-		if err := json.Unmarshal(rawSwaps, &decoded.Swaps); err != nil {
-			return fmt.Errorf("unmarshal InstanceResultResources.swaps: %w", err)
+		if err := json.Unmarshal(rawSwapPageIn, &decoded.SwapPageIn); err != nil {
+			return fmt.Errorf("unmarshal InstanceResultResources.swap_page_in: %w", err)
+		}
+	}
+	rawSwapPageOut, ok := object["swap_page_out"]
+	if ok {
+		if err := json.Unmarshal(rawSwapPageOut, &decoded.SwapPageOut); err != nil {
+			return fmt.Errorf("unmarshal InstanceResultResources.swap_page_out: %w", err)
 		}
 	}
 	rawSystemCPUTime, ok := object["system_cpu_time"]
@@ -3573,13 +3725,15 @@ type InstanceSpawnResponse struct {
 	Timeout          Optional[int64]                      `json:"timeout"`
 	TruncateOutputAt Optional[int64]                      `json:"truncate_output_at"`
 	Disposable       Optional[bool]                       `json:"disposable"`
+	Swap             Optional[bool]                       `json:"swap"`
+	SwapRatio        Optional[float64]                    `json:"swap_ratio"`
 	Files            Optional[map[string]FileSpec]        `json:"files"`
 	Result           Optional[InstanceResult]             `json:"result"`
 }
 
 // MarshalJSON encodes InstanceSpawnResponse with exact wire names.
 func (m InstanceSpawnResponse) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 21)
+	object := make(map[string]json.RawMessage, 23)
 	if m.UUID.IsSet() {
 		if err := putJSONField(object, "uuid", m.UUID); err != nil {
 			return nil, fmt.Errorf("marshal InstanceSpawnResponse.uuid: %w", err)
@@ -3673,6 +3827,16 @@ func (m InstanceSpawnResponse) MarshalJSON() ([]byte, error) {
 	if m.Disposable.IsSet() {
 		if err := putJSONField(object, "disposable", m.Disposable); err != nil {
 			return nil, fmt.Errorf("marshal InstanceSpawnResponse.disposable: %w", err)
+		}
+	}
+	if m.Swap.IsSet() {
+		if err := putJSONField(object, "swap", m.Swap); err != nil {
+			return nil, fmt.Errorf("marshal InstanceSpawnResponse.swap: %w", err)
+		}
+	}
+	if m.SwapRatio.IsSet() {
+		if err := putJSONField(object, "swap_ratio", m.SwapRatio); err != nil {
+			return nil, fmt.Errorf("marshal InstanceSpawnResponse.swap_ratio: %w", err)
 		}
 	}
 	if m.Files.IsSet() {
@@ -3813,6 +3977,18 @@ func (m *InstanceSpawnResponse) UnmarshalJSON(data []byte) error {
 	if ok {
 		if err := json.Unmarshal(rawDisposable, &decoded.Disposable); err != nil {
 			return fmt.Errorf("unmarshal InstanceSpawnResponse.disposable: %w", err)
+		}
+	}
+	rawSwap, ok := object["swap"]
+	if ok {
+		if err := json.Unmarshal(rawSwap, &decoded.Swap); err != nil {
+			return fmt.Errorf("unmarshal InstanceSpawnResponse.swap: %w", err)
+		}
+	}
+	rawSwapRatio, ok := object["swap_ratio"]
+	if ok {
+		if err := json.Unmarshal(rawSwapRatio, &decoded.SwapRatio); err != nil {
+			return fmt.Errorf("unmarshal InstanceSpawnResponse.swap_ratio: %w", err)
 		}
 	}
 	rawFiles, ok := object["files"]
@@ -3995,6 +4171,8 @@ type OperationInstanceMetadata struct {
 	Command          Optional[string]                     `json:"command"`
 	KeepAlive        Optional[bool]                       `json:"keep_alive"`
 	Disposable       Optional[bool]                       `json:"disposable"`
+	Swap             Optional[bool]                       `json:"swap"`
+	SwapRatio        Optional[float64]                    `json:"swap_ratio"`
 	Hostname         Optional[string]                     `json:"hostname"`
 	Image            string                               `json:"image"`
 	Args             Optional[[]string]                   `json:"args"`
@@ -4016,7 +4194,7 @@ type OperationInstanceMetadata struct {
 
 // MarshalJSON encodes OperationInstanceMetadata with exact wire names.
 func (m OperationInstanceMetadata) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 20)
+	object := make(map[string]json.RawMessage, 22)
 	if m.Command.IsSet() {
 		if err := putJSONField(object, "command", m.Command); err != nil {
 			return nil, fmt.Errorf("marshal OperationInstanceMetadata.command: %w", err)
@@ -4030,6 +4208,16 @@ func (m OperationInstanceMetadata) MarshalJSON() ([]byte, error) {
 	if m.Disposable.IsSet() {
 		if err := putJSONField(object, "disposable", m.Disposable); err != nil {
 			return nil, fmt.Errorf("marshal OperationInstanceMetadata.disposable: %w", err)
+		}
+	}
+	if m.Swap.IsSet() {
+		if err := putJSONField(object, "swap", m.Swap); err != nil {
+			return nil, fmt.Errorf("marshal OperationInstanceMetadata.swap: %w", err)
+		}
+	}
+	if m.SwapRatio.IsSet() {
+		if err := putJSONField(object, "swap_ratio", m.SwapRatio); err != nil {
+			return nil, fmt.Errorf("marshal OperationInstanceMetadata.swap_ratio: %w", err)
 		}
 	}
 	if m.Hostname.IsSet() {
@@ -4147,6 +4335,18 @@ func (m *OperationInstanceMetadata) UnmarshalJSON(data []byte) error {
 	if ok {
 		if err := json.Unmarshal(rawDisposable, &decoded.Disposable); err != nil {
 			return fmt.Errorf("unmarshal OperationInstanceMetadata.disposable: %w", err)
+		}
+	}
+	rawSwap, ok := object["swap"]
+	if ok {
+		if err := json.Unmarshal(rawSwap, &decoded.Swap); err != nil {
+			return fmt.Errorf("unmarshal OperationInstanceMetadata.swap: %w", err)
+		}
+	}
+	rawSwapRatio, ok := object["swap_ratio"]
+	if ok {
+		if err := json.Unmarshal(rawSwapRatio, &decoded.SwapRatio); err != nil {
+			return fmt.Errorf("unmarshal OperationInstanceMetadata.swap_ratio: %w", err)
 		}
 	}
 	rawHostname, ok := object["hostname"]
@@ -5088,6 +5288,13 @@ func decodeOperationEventData(kind string, raw json.RawMessage) (EventData, erro
 		} else {
 			break
 		}
+	case "vty_attach":
+		var value EventDataVtyAttach
+		if err := json.Unmarshal(raw, &value); err == nil {
+			return value, nil
+		} else {
+			break
+		}
 	case "completion":
 		var value EventDataCompletion
 		if err := json.Unmarshal(raw, &value); err == nil {
@@ -5648,6 +5855,61 @@ func (m *EventDataFileUpload) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// EventDataVtyAttach is generated from the EventDataVtyAttach schema.
+type EventDataVtyAttach struct {
+	Slot    int64 `json:"slot"`
+	Resumed bool  `json:"resumed"`
+}
+
+// MarshalJSON encodes EventDataVtyAttach with exact wire names.
+func (m EventDataVtyAttach) MarshalJSON() ([]byte, error) {
+	object := make(map[string]json.RawMessage, 2)
+	if err := putJSONField(object, "slot", m.Slot); err != nil {
+		return nil, fmt.Errorf("marshal EventDataVtyAttach.slot: %w", err)
+	}
+	if err := putJSONField(object, "resumed", m.Resumed); err != nil {
+		return nil, fmt.Errorf("marshal EventDataVtyAttach.resumed: %w", err)
+	}
+	return json.Marshal(object)
+}
+
+// UnmarshalJSON decodes EventDataVtyAttach and checks required fields.
+func (m *EventDataVtyAttach) UnmarshalJSON(data []byte) error {
+	if m == nil {
+		return fmt.Errorf("unmarshal EventDataVtyAttach into nil receiver")
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return fmt.Errorf("unmarshal EventDataVtyAttach: %w", err)
+	}
+	if object == nil {
+		return fmt.Errorf("EventDataVtyAttach must be a JSON object")
+	}
+	var decoded EventDataVtyAttach
+	rawSlot, ok := object["slot"]
+	if !ok {
+		return fmt.Errorf("missing required field slot")
+	}
+	if isJSONNull(rawSlot) {
+		return fmt.Errorf("field slot must not be null")
+	}
+	if err := json.Unmarshal(rawSlot, &decoded.Slot); err != nil {
+		return fmt.Errorf("unmarshal EventDataVtyAttach.slot: %w", err)
+	}
+	rawResumed, ok := object["resumed"]
+	if !ok {
+		return fmt.Errorf("missing required field resumed")
+	}
+	if isJSONNull(rawResumed) {
+		return fmt.Errorf("field resumed must not be null")
+	}
+	if err := json.Unmarshal(rawResumed, &decoded.Resumed); err != nil {
+		return fmt.Errorf("unmarshal EventDataVtyAttach.resumed: %w", err)
+	}
+	*m = decoded
+	return nil
+}
+
 // EventDataInit is generated from the EventDataInit schema.
 type EventDataInit struct {
 	StartedAt   time.Time        `json:"started_at"`
@@ -6196,26 +6458,28 @@ func NewEventDataStreamFromText(value string) EventDataStream {
 
 // EventResources is generated from the EventResources schema.
 type EventResources struct {
-	UserTimeUs             int64 `json:"user_time_us"`
-	SysTimeUs              int64 `json:"sys_time_us"`
-	MaxRssKb               int64 `json:"max_rss_kb"`
-	SharedMemory           int64 `json:"shared_memory"`
-	UnsharedMemory         int64 `json:"unshared_memory"`
-	Swaps                  int64 `json:"swaps"`
-	MinorFaults            int64 `json:"minor_faults"`
-	MajorFaults            int64 `json:"major_faults"`
-	VoluntaryCtxSwitches   int64 `json:"voluntary_ctx_switches"`
-	InvoluntaryCtxSwitches int64 `json:"involuntary_ctx_switches"`
-	BlockInputOps          int64 `json:"block_input_ops"`
-	BlockOutputOps         int64 `json:"block_output_ops"`
-	IpcMsgsSent            int64 `json:"ipc_msgs_sent"`
-	IpcMsgsReceived        int64 `json:"ipc_msgs_received"`
-	SignalsReceived        int64 `json:"signals_received"`
+	UserTimeUs             int64           `json:"user_time_us"`
+	SysTimeUs              int64           `json:"sys_time_us"`
+	MaxRssKb               int64           `json:"max_rss_kb"`
+	SharedMemory           int64           `json:"shared_memory"`
+	UnsharedMemory         int64           `json:"unshared_memory"`
+	Swaps                  int64           `json:"swaps"`
+	SwapPageIn             Optional[int64] `json:"swap_page_in"`
+	SwapPageOut            Optional[int64] `json:"swap_page_out"`
+	MinorFaults            int64           `json:"minor_faults"`
+	MajorFaults            int64           `json:"major_faults"`
+	VoluntaryCtxSwitches   int64           `json:"voluntary_ctx_switches"`
+	InvoluntaryCtxSwitches int64           `json:"involuntary_ctx_switches"`
+	BlockInputOps          int64           `json:"block_input_ops"`
+	BlockOutputOps         int64           `json:"block_output_ops"`
+	IpcMsgsSent            int64           `json:"ipc_msgs_sent"`
+	IpcMsgsReceived        int64           `json:"ipc_msgs_received"`
+	SignalsReceived        int64           `json:"signals_received"`
 }
 
 // MarshalJSON encodes EventResources with exact wire names.
 func (m EventResources) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 15)
+	object := make(map[string]json.RawMessage, 17)
 	if err := putJSONField(object, "user_time_us", m.UserTimeUs); err != nil {
 		return nil, fmt.Errorf("marshal EventResources.user_time_us: %w", err)
 	}
@@ -6233,6 +6497,16 @@ func (m EventResources) MarshalJSON() ([]byte, error) {
 	}
 	if err := putJSONField(object, "swaps", m.Swaps); err != nil {
 		return nil, fmt.Errorf("marshal EventResources.swaps: %w", err)
+	}
+	if m.SwapPageIn.IsSet() {
+		if err := putJSONField(object, "swap_page_in", m.SwapPageIn); err != nil {
+			return nil, fmt.Errorf("marshal EventResources.swap_page_in: %w", err)
+		}
+	}
+	if m.SwapPageOut.IsSet() {
+		if err := putJSONField(object, "swap_page_out", m.SwapPageOut); err != nil {
+			return nil, fmt.Errorf("marshal EventResources.swap_page_out: %w", err)
+		}
 	}
 	if err := putJSONField(object, "minor_faults", m.MinorFaults); err != nil {
 		return nil, fmt.Errorf("marshal EventResources.minor_faults: %w", err)
@@ -6336,6 +6610,18 @@ func (m *EventResources) UnmarshalJSON(data []byte) error {
 	}
 	if err := json.Unmarshal(rawSwaps, &decoded.Swaps); err != nil {
 		return fmt.Errorf("unmarshal EventResources.swaps: %w", err)
+	}
+	rawSwapPageIn, ok := object["swap_page_in"]
+	if ok {
+		if err := json.Unmarshal(rawSwapPageIn, &decoded.SwapPageIn); err != nil {
+			return fmt.Errorf("unmarshal EventResources.swap_page_in: %w", err)
+		}
+	}
+	rawSwapPageOut, ok := object["swap_page_out"]
+	if ok {
+		if err := json.Unmarshal(rawSwapPageOut, &decoded.SwapPageOut); err != nil {
+			return fmt.Errorf("unmarshal EventResources.swap_page_out: %w", err)
+		}
 	}
 	rawMinorFaults, ok := object["minor_faults"]
 	if !ok {
@@ -7014,20 +7300,89 @@ func (m *EventDataNetwork) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// EventDataShutdownResources is generated from the EventDataShutdownResources schema.
+type EventDataShutdownResources struct {
+	Swaps       Optional[int64] `json:"swaps"`
+	SwapPageIn  Optional[int64] `json:"swap_page_in"`
+	SwapPageOut Optional[int64] `json:"swap_page_out"`
+}
+
+// MarshalJSON encodes EventDataShutdownResources with exact wire names.
+func (m EventDataShutdownResources) MarshalJSON() ([]byte, error) {
+	object := make(map[string]json.RawMessage, 3)
+	if m.Swaps.IsSet() {
+		if err := putJSONField(object, "swaps", m.Swaps); err != nil {
+			return nil, fmt.Errorf("marshal EventDataShutdownResources.swaps: %w", err)
+		}
+	}
+	if m.SwapPageIn.IsSet() {
+		if err := putJSONField(object, "swap_page_in", m.SwapPageIn); err != nil {
+			return nil, fmt.Errorf("marshal EventDataShutdownResources.swap_page_in: %w", err)
+		}
+	}
+	if m.SwapPageOut.IsSet() {
+		if err := putJSONField(object, "swap_page_out", m.SwapPageOut); err != nil {
+			return nil, fmt.Errorf("marshal EventDataShutdownResources.swap_page_out: %w", err)
+		}
+	}
+	return json.Marshal(object)
+}
+
+// UnmarshalJSON decodes EventDataShutdownResources and checks required fields.
+func (m *EventDataShutdownResources) UnmarshalJSON(data []byte) error {
+	if m == nil {
+		return fmt.Errorf("unmarshal EventDataShutdownResources into nil receiver")
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return fmt.Errorf("unmarshal EventDataShutdownResources: %w", err)
+	}
+	if object == nil {
+		return fmt.Errorf("EventDataShutdownResources must be a JSON object")
+	}
+	var decoded EventDataShutdownResources
+	rawSwaps, ok := object["swaps"]
+	if ok {
+		if err := json.Unmarshal(rawSwaps, &decoded.Swaps); err != nil {
+			return fmt.Errorf("unmarshal EventDataShutdownResources.swaps: %w", err)
+		}
+	}
+	rawSwapPageIn, ok := object["swap_page_in"]
+	if ok {
+		if err := json.Unmarshal(rawSwapPageIn, &decoded.SwapPageIn); err != nil {
+			return fmt.Errorf("unmarshal EventDataShutdownResources.swap_page_in: %w", err)
+		}
+	}
+	rawSwapPageOut, ok := object["swap_page_out"]
+	if ok {
+		if err := json.Unmarshal(rawSwapPageOut, &decoded.SwapPageOut); err != nil {
+			return fmt.Errorf("unmarshal EventDataShutdownResources.swap_page_out: %w", err)
+		}
+	}
+	*m = decoded
+	return nil
+}
+
 // EventDataShutdown is generated from the EventDataShutdown schema.
 type EventDataShutdown struct {
-	StoppedAt time.Time `json:"stopped_at"`
-	Reason    string    `json:"reason"`
+	StoppedAt time.Time                            `json:"stopped_at"`
+	Reason    string                               `json:"reason"`
+	Resources Optional[EventDataShutdownResources] `json:"resources"`
 }
 
 // MarshalJSON encodes EventDataShutdown with exact wire names.
 func (m EventDataShutdown) MarshalJSON() ([]byte, error) {
-	object := make(map[string]json.RawMessage, 2)
+	object := make(map[string]json.RawMessage, 3)
 	if err := putJSONField(object, "stopped_at", m.StoppedAt); err != nil {
 		return nil, fmt.Errorf("marshal EventDataShutdown.stopped_at: %w", err)
 	}
 	if err := putJSONField(object, "reason", m.Reason); err != nil {
 		return nil, fmt.Errorf("marshal EventDataShutdown.reason: %w", err)
+	}
+	if m.Resources.IsSet() {
+		if err := putJSONField(object, "resources", m.Resources); err != nil {
+			return nil, fmt.Errorf("marshal EventDataShutdown.resources: %w", err)
+		}
 	}
 	return json.Marshal(object)
 }
@@ -7064,6 +7419,12 @@ func (m *EventDataShutdown) UnmarshalJSON(data []byte) error {
 	}
 	if err := json.Unmarshal(rawReason, &decoded.Reason); err != nil {
 		return fmt.Errorf("unmarshal EventDataShutdown.reason: %w", err)
+	}
+	rawResources, ok := object["resources"]
+	if ok {
+		if err := json.Unmarshal(rawResources, &decoded.Resources); err != nil {
+			return fmt.Errorf("unmarshal EventDataShutdown.resources: %w", err)
+		}
 	}
 	*m = decoded
 	return nil

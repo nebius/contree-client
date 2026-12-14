@@ -33,6 +33,7 @@ def test_network_policy_methods(
     assert listing.policies[0].uuid == policy.uuid
     assert listing.policies[0].summary.cidrs == 1
     assert listing.policies[0].summary.domains == 1
+    assert listing.policies[0].summary.sni == 0
     assert listing.policies[0].created_at.year == 2024
     assert stub_server.last.query == {
         "limit": ["2"],
@@ -64,7 +65,46 @@ def test_cidr_only_policy_request(
         "uuid": stub.NETWORK_POLICY_UUID,
         "cidrs": [stub.NETWORK_RULE],
         "domains": [],
+        "sni": [],
     }
+
+
+def test_policy_responses_without_sni(models: ModuleType) -> None:
+    payload = {"uuid": stub.NETWORK_POLICY_UUID, "cidrs": [], "domains": []}
+    policy = models.NetworkPolicy.from_dict(payload)
+    assert policy.sni is ...
+    assert policy == models.NetworkPolicy(
+        uuid=stub.NETWORK_POLICY_UUID, cidrs=[], domains=[]
+    )
+    assert policy.to_dict() == payload
+
+    counts = {"cidrs": 2, "domains": 1}
+    summary = models.NetworkPolicyListItemSummary.from_dict(counts)
+    assert summary.sni is ...
+    assert summary == models.NetworkPolicyListItemSummary(cidrs=2, domains=1)
+    assert summary.to_dict() == counts
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_sni_only_policy(
+    invoke: Callable[..., Any], models: ModuleType, stub_server: StubServer, typed: bool
+) -> None:
+    rule = models.NetworkPolicySNIRule(domain="example.com")
+    created = invoke(
+        "create_network_policy", sni=[rule if typed else {"domain": "example.com"}]
+    )
+
+    assert json.loads(stub_server.last.body) == {"sni": [{"domain": "example.com"}]}
+    assert created.sni == [rule]
+    assert created.to_dict() == stub.SNI_POLICY
+
+    fetched = invoke("get_network_policy", created.uuid)
+    assert fetched.sni == [rule]
+    assert fetched.to_dict() == stub.SNI_POLICY
+
+    listing = invoke("list_network_policies")
+    counts = {policy.uuid: policy.summary.sni for policy in listing.policies}
+    assert counts[created.uuid] == 1
 
 
 def test_networking_response_models(models: ModuleType) -> None:
@@ -72,18 +112,25 @@ def test_networking_response_models(models: ModuleType) -> None:
     payload = {
         "enabled": True,
         "policy": [stub.NETWORK_POLICY_UUID],
-        "effective_policy": {"cidrs": [stub.NETWORK_RULE], "domains": [domain]},
+        "effective_policy": {
+            "cidrs": [{"cidr": "192.0.2.0/24", "proto": "tcp", "ports": [8443]}],
+            "domains": [domain],
+            "sni": [{"domain": "example.com"}],
+        },
     }
     for name in ("InstanceSpawnResponse", "OperationInstanceMetadata"):
         result = getattr(models, name).from_dict(
             {"command": "true", "image": stub.IMAGE_UUID, "networking": payload}
         )
         assert isinstance(result.networking, models.InstanceNetworkingResponse)
-        assert result.networking.effective_policy.cidrs[0].ports == [443]
+        assert result.networking.effective_policy.cidrs[0].ports == [8443]
         assert isinstance(
             result.networking.effective_policy.domains[0],
             models.NetworkPolicyDomainRule,
         )
+        assert result.networking.effective_policy.sni == [
+            models.NetworkPolicySNIRule(domain="example.com")
+        ]
         assert result.to_dict()["networking"] == payload
     for extra in ({}, {"effective_policy": None}):
         result = models.InstanceNetworkingResponse.from_dict({"enabled": True, **extra})
@@ -116,8 +163,12 @@ def test_domain_policy_request(
 def test_empty_policy_request(
     invoke: Callable[..., Any], stub_server: StubServer
 ) -> None:
-    invoke("create_network_policy")
+    created = invoke("create_network_policy")
     assert json.loads(stub_server.last.body) == {}
+    assert created.sni == []
+
+    invoke("create_network_policy", sni=[])
+    assert json.loads(stub_server.last.body) == {"sni": []}
 
 
 def test_domain_policy_response(models: ModuleType) -> None:

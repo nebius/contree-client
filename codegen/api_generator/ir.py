@@ -28,7 +28,11 @@ NESTED_NAME_OVERRIDES = {
     ("OperationResponse", "result"): "OperationResult",
 }
 
-SKIP_OPERATIONS = {"inspectRedirect", "inspectImageRedirect"}
+SKIP_OPERATIONS = {
+    "inspectRedirect",
+    "inspectImageRedirect",
+    "operationAttach",
+}
 # archives can be arbitrarily large: stream-only, never buffered
 STREAM_ONLY_OPERATIONS = {"inspectImageArchive", "inspectInstanceArchive"}
 # The server accepts duplicate keys for these parameters, but the current
@@ -162,6 +166,7 @@ EVENT_DATA_VARIANTS = (
     ("shutdown", model_ref("EventDataShutdown")),
     ("inspect", model_ref("EventDataInspect")),
     ("file_upload", model_ref("EventDataFileUpload")),
+    ("vty_attach", model_ref("EventDataVtyAttach")),
     ("completion", model_ref("EventDataCompletion")),
 )
 
@@ -219,6 +224,13 @@ FIELD_TYPE_OVERRIDES: dict[tuple[str, str], FieldTypeOverride] = {
             name="EventData",
         ),
     ),
+}
+
+# Temporary workaround for older servers that omit SNI rules and counts.
+# Remove these overrides once the OpenAPI spec marks both response fields optional.
+OPTIONAL_FIELD_OVERRIDES = {
+    ("NetworkPolicy", "sni"),
+    ("NetworkPolicyListItemSummary", "sni"),
 }
 
 
@@ -315,7 +327,10 @@ class SchemaConverter:
                     name=field_name,
                     wire_name=json_name,
                     type=type_ref,
-                    required=json_name in required,
+                    required=(
+                        json_name in required
+                        and (name, json_name) not in OPTIONAL_FIELD_OVERRIDES
+                    ),
                     nullable=nullable,
                     discriminator=(
                         override.discriminator if override is not None else None

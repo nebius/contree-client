@@ -14,7 +14,7 @@ func TestNetworkPolicyOperations(t *testing.T) {
 	const policyID = "01900000-0000-7000-8000-000000000001"
 	const tag = "team/policy with space"
 	const tagPath = "/v1/network/tags/team%2Fpolicy%20with%20space"
-	const policyJSON = `{"uuid":"` + policyID + `","cidrs":[{"cidr":"192.0.2.0/24","proto":"tcp","ports":[443]}],"domains":[{"domain":"**.example.com","proto":"udp","ports":[53]}]}`
+	const policyJSON = `{"uuid":"` + policyID + `","cidrs":[{"cidr":"192.0.2.0/24","proto":"tcp","ports":[443]}],"domains":[{"domain":"**.example.com","proto":"udp","ports":[53]}],"sni":[]}`
 	const tagJSON = `{"tag":"` + tag + `","uuid":"` + policyID + `"}`
 	type call struct {
 		method, path, search, limit, offset string
@@ -34,7 +34,7 @@ func TestNetworkPolicyOperations(t *testing.T) {
 			writer.WriteHeader(http.StatusCreated)
 			io.WriteString(writer, policyJSON)
 		case "GET /v1/network/policies":
-			io.WriteString(writer, `{"policies":[{"uuid":"`+policyID+`","created_at":"2026-11-02T00:00:00Z","tags":["`+tag+`"],"summary":{"cidrs":1,"domains":1}}]}`)
+			io.WriteString(writer, `{"policies":[{"uuid":"`+policyID+`","created_at":"2026-11-02T00:00:00Z","tags":["`+tag+`"],"summary":{"cidrs":1,"domains":1,"sni":0}}]}`)
 		case "GET /v1/network/policies/" + policyID:
 			io.WriteString(writer, policyJSON)
 		case "GET /v1/network/tags":
@@ -86,6 +86,9 @@ func TestNetworkPolicyOperations(t *testing.T) {
 	if !reflect.DeepEqual(created.Domains, domainRules) {
 		t.Fatalf("created domains = %#v, want %#v", created.Domains, domainRules)
 	}
+	if rules, present := created.SNI.Value(); !present || len(rules) != 0 {
+		t.Fatalf("created SNI = %#v, want an empty list", created.SNI)
+	}
 	request := checkCall("POST", "/v1/network/policies")
 	var createPayload NetworkPolicyCreateRequest
 	if err := json.Unmarshal(request.body, &createPayload); err != nil {
@@ -111,6 +114,9 @@ func TestNetworkPolicyOperations(t *testing.T) {
 	}
 	if listed.Policies[0].Summary.Domains != 1 {
 		t.Fatalf("domain summary = %d, want 1", listed.Policies[0].Summary.Domains)
+	}
+	if count, present := listed.Policies[0].Summary.SNI.Value(); !present || count != 0 {
+		t.Fatalf("SNI summary = %#v, want 0", listed.Policies[0].Summary.SNI)
 	}
 	request = checkCall("GET", "/v1/network/policies")
 	if request.search != search || request.limit != "7" || request.offset != "0" {
@@ -159,13 +165,36 @@ func TestNetworkPolicyOperations(t *testing.T) {
 	}
 }
 
-func TestDomainPolicyRequests(t *testing.T) {
+func TestNetworkPolicyResponsesWithoutSNI(t *testing.T) {
+	var policy NetworkPolicy
+	if err := json.Unmarshal([]byte(`{"uuid":"policy","cidrs":[],"domains":[]}`), &policy); err != nil {
+		t.Fatal(err)
+	}
+	if policy.SNI.IsSet() {
+		t.Fatalf("policy SNI = %#v, want unset", policy.SNI)
+	}
+
+	var summary NetworkPolicyListItemSummary
+	if err := json.Unmarshal([]byte(`{"cidrs":2,"domains":1}`), &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.SNI.IsSet() {
+		t.Fatalf("summary SNI = %#v, want unset", summary.SNI)
+	}
+}
+
+func TestNetworkPolicyRequests(t *testing.T) {
 	for _, test := range []struct {
 		name    string
 		options *CreateNetworkPolicyOptions
 		body    string
 	}{
 		{"empty", nil, `{}`},
+		{
+			"SNI only",
+			&CreateNetworkPolicyOptions{SNI: Some([]NetworkPolicySNIRule{{Domain: "example.com"}})},
+			`{"sni":[{"domain":"example.com"}]}`,
+		},
 		{
 			"CIDR only",
 			&CreateNetworkPolicyOptions{Cidrs: Some([]NetworkPolicyCidrRule{
@@ -211,7 +240,7 @@ func TestDomainPolicyRequests(t *testing.T) {
 				requests <- requestBody
 				writer.Header().Set("Content-Type", "application/json")
 				writer.WriteHeader(http.StatusCreated)
-				io.WriteString(writer, `{"uuid":"policy","cidrs":[],"domains":[{"domain":"*.example.com","proto":"udp","ports":[53]}]}`)
+				io.WriteString(writer, `{"uuid":"policy","cidrs":[],"domains":[{"domain":"*.example.com","proto":"udp","ports":[53]}],"sni":[{"domain":"example.com"}]}`)
 			}))
 			defer server.Close()
 			client, err := NewClient("test", WithBaseURL(server.URL))
@@ -233,6 +262,10 @@ func TestDomainPolicyRequests(t *testing.T) {
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("request body = %s, want %s", requestBody, test.body)
+			}
+			sni, present := policy.SNI.Value()
+			if !present || len(sni) != 1 || sni[0].Domain != "example.com" {
+				t.Fatalf("SNI response = %#v", policy.SNI)
 			}
 			if len(policy.Domains) != 1 || policy.Domains[0].Domain != "*.example.com" || policy.Domains[0].Proto != "udp" {
 				t.Fatalf("domain response = %#v", policy.Domains)
