@@ -510,7 +510,7 @@ const OperationSummaryKindInstance = "instance"
 SpecSHA256 identifies the exact OpenAPI input document.
 
 ```go
-const SpecSHA256 = "7addddd69d6a967b954f7d3895f3002d655c15b45a9d76d81b333d3def5b32c6"
+const SpecSHA256 = "280135d11cd2cb6a2fef610cb421db7331b24893b1888682cb016b68ed039068"
 ```
 
 (go-streamreprencodingascii)=
@@ -2131,6 +2131,7 @@ CreateNetworkPolicyOptions contains optional arguments for CreateNetworkPolicy.
 type CreateNetworkPolicyOptions struct {
 	Cidrs   Optional[[]NetworkPolicyCidrRule]
 	Domains Optional[[]NetworkPolicyDomainRule]
+	SNI     Optional[[]NetworkPolicySNIRule]
 }
 ```
 
@@ -2549,8 +2550,9 @@ EventDataShutdown is generated from the EventDataShutdown schema.
 
 ```go
 type EventDataShutdown struct {
-	StoppedAt time.Time `json:"stopped_at"`
-	Reason    string    `json:"reason"`
+	StoppedAt time.Time                            `json:"stopped_at"`
+	Reason    string                               `json:"reason"`
+	Resources Optional[EventDataShutdownResources] `json:"resources"`
 }
 ```
 
@@ -2570,6 +2572,37 @@ UnmarshalJSON decodes EventDataShutdown and checks required fields.
 
 ```go
 func (m *EventDataShutdown) UnmarshalJSON(data []byte) error
+```
+
+(go-eventdatashutdownresources)=
+### type EventDataShutdownResources
+
+EventDataShutdownResources is generated from the EventDataShutdownResources schema.
+
+```go
+type EventDataShutdownResources struct {
+	Swaps       Optional[int64] `json:"swaps"`
+	SwapPageIn  Optional[int64] `json:"swap_page_in"`
+	SwapPageOut Optional[int64] `json:"swap_page_out"`
+}
+```
+
+(go-eventdatashutdownresources-marshaljson)=
+#### EventDataShutdownResources.MarshalJSON
+
+MarshalJSON encodes EventDataShutdownResources with exact wire names.
+
+```go
+func (m EventDataShutdownResources) MarshalJSON() ([]byte, error)
+```
+
+(go-eventdatashutdownresources-unmarshaljson)=
+#### EventDataShutdownResources.UnmarshalJSON
+
+UnmarshalJSON decodes EventDataShutdownResources and checks required fields.
+
+```go
+func (m *EventDataShutdownResources) UnmarshalJSON(data []byte) error
 ```
 
 (go-eventdatasizecap)=
@@ -2749,6 +2782,36 @@ UnmarshalJSON decodes EventDataTruncated and checks required fields.
 func (m *EventDataTruncated) UnmarshalJSON(data []byte) error
 ```
 
+(go-eventdatavtyattach)=
+### type EventDataVtyAttach
+
+EventDataVtyAttach is generated from the EventDataVtyAttach schema.
+
+```go
+type EventDataVtyAttach struct {
+	Slot    int64 `json:"slot"`
+	Resumed bool  `json:"resumed"`
+}
+```
+
+(go-eventdatavtyattach-marshaljson)=
+#### EventDataVtyAttach.MarshalJSON
+
+MarshalJSON encodes EventDataVtyAttach with exact wire names.
+
+```go
+func (m EventDataVtyAttach) MarshalJSON() ([]byte, error)
+```
+
+(go-eventdatavtyattach-unmarshaljson)=
+#### EventDataVtyAttach.UnmarshalJSON
+
+UnmarshalJSON decodes EventDataVtyAttach and checks required fields.
+
+```go
+func (m *EventDataVtyAttach) UnmarshalJSON(data []byte) error
+```
+
 (go-eventinspectparameters)=
 ### type EventInspectParameters
 
@@ -2828,21 +2891,23 @@ EventResources is generated from the EventResources schema.
 
 ```go
 type EventResources struct {
-	UserTimeUs             int64 `json:"user_time_us"`
-	SysTimeUs              int64 `json:"sys_time_us"`
-	MaxRssKb               int64 `json:"max_rss_kb"`
-	SharedMemory           int64 `json:"shared_memory"`
-	UnsharedMemory         int64 `json:"unshared_memory"`
-	Swaps                  int64 `json:"swaps"`
-	MinorFaults            int64 `json:"minor_faults"`
-	MajorFaults            int64 `json:"major_faults"`
-	VoluntaryCtxSwitches   int64 `json:"voluntary_ctx_switches"`
-	InvoluntaryCtxSwitches int64 `json:"involuntary_ctx_switches"`
-	BlockInputOps          int64 `json:"block_input_ops"`
-	BlockOutputOps         int64 `json:"block_output_ops"`
-	IpcMsgsSent            int64 `json:"ipc_msgs_sent"`
-	IpcMsgsReceived        int64 `json:"ipc_msgs_received"`
-	SignalsReceived        int64 `json:"signals_received"`
+	UserTimeUs             int64           `json:"user_time_us"`
+	SysTimeUs              int64           `json:"sys_time_us"`
+	MaxRssKb               int64           `json:"max_rss_kb"`
+	SharedMemory           int64           `json:"shared_memory"`
+	UnsharedMemory         int64           `json:"unshared_memory"`
+	Swaps                  int64           `json:"swaps"`
+	SwapPageIn             Optional[int64] `json:"swap_page_in"`
+	SwapPageOut            Optional[int64] `json:"swap_page_out"`
+	MinorFaults            int64           `json:"minor_faults"`
+	MajorFaults            int64           `json:"major_faults"`
+	VoluntaryCtxSwitches   int64           `json:"voluntary_ctx_switches"`
+	InvoluntaryCtxSwitches int64           `json:"involuntary_ctx_switches"`
+	BlockInputOps          int64           `json:"block_input_ops"`
+	BlockOutputOps         int64           `json:"block_output_ops"`
+	IpcMsgsSent            int64           `json:"ipc_msgs_sent"`
+	IpcMsgsReceived        int64           `json:"ipc_msgs_received"`
+	SignalsReceived        int64           `json:"signals_received"`
 }
 ```
 
@@ -3636,6 +3701,7 @@ type InstanceResourcesLimits struct {
 	MemoryMib       Optional[int64] `json:"memory_mib"`
 	MemoryHardMib   Optional[int64] `json:"memory_hard_mib"`
 	AddressSpaceMib Optional[int64] `json:"address_space_mib"`
+	Swap            Optional[bool]  `json:"swap"`
 	MaxLayerBytes   Optional[int64] `json:"max_layer_bytes"`
 }
 ```
@@ -3708,7 +3774,9 @@ type InstanceResultResources struct {
 	PageFaultsIo        Optional[int64]   `json:"page_faults_io"`
 	SharedMemory        Optional[int64]   `json:"shared_memory"`
 	Signals             Optional[int64]   `json:"signals"`
-	Swaps               Optional[int64]   `json:"swaps"`
+	Swaps               int64             `json:"swaps"`
+	SwapPageIn          Optional[int64]   `json:"swap_page_in"`
+	SwapPageOut         Optional[int64]   `json:"swap_page_out"`
 	SystemCPUTime       Optional[float64] `json:"system_cpu_time"`
 	UnsharedMemory      Optional[int64]   `json:"unshared_memory"`
 	UserCPUTime         Optional[float64] `json:"user_cpu_time"`
@@ -3780,6 +3848,8 @@ type InstanceSpawnRequest struct {
 	Command          Optional[string]                  `json:"command"`
 	KeepAlive        Optional[bool]                    `json:"keep_alive"`
 	Disposable       Optional[bool]                    `json:"disposable"`
+	Swap             Optional[bool]                    `json:"swap"`
+	SwapRatio        Optional[float64]                 `json:"swap_ratio"`
 	Hostname         Optional[string]                  `json:"hostname"`
 	Image            string                            `json:"image"`
 	Args             Optional[[]string]                `json:"args"`
@@ -3843,6 +3913,8 @@ type InstanceSpawnResponse struct {
 	Timeout          Optional[int64]                      `json:"timeout"`
 	TruncateOutputAt Optional[int64]                      `json:"truncate_output_at"`
 	Disposable       Optional[bool]                       `json:"disposable"`
+	Swap             Optional[bool]                       `json:"swap"`
+	SwapRatio        Optional[float64]                    `json:"swap_ratio"`
 	Files            Optional[map[string]FileSpec]        `json:"files"`
 	Result           Optional[InstanceResult]             `json:"result"`
 }
@@ -4186,9 +4258,10 @@ NetworkPolicy is generated from the NetworkPolicy schema.
 
 ```go
 type NetworkPolicy struct {
-	UUID    string                    `json:"uuid"`
-	Cidrs   []NetworkPolicyCidrRule   `json:"cidrs"`
-	Domains []NetworkPolicyDomainRule `json:"domains"`
+	UUID    string                           `json:"uuid"`
+	Cidrs   []NetworkPolicyCidrRule          `json:"cidrs"`
+	Domains []NetworkPolicyDomainRule        `json:"domains"`
+	SNI     Optional[[]NetworkPolicySNIRule] `json:"sni"`
 }
 ```
 
@@ -4250,6 +4323,7 @@ NetworkPolicyCreateRequest is generated from the NetworkPolicyCreateRequest sche
 type NetworkPolicyCreateRequest struct {
 	Cidrs   Optional[[]NetworkPolicyCidrRule]   `json:"cidrs"`
 	Domains Optional[[]NetworkPolicyDomainRule] `json:"domains"`
+	SNI     Optional[[]NetworkPolicySNIRule]    `json:"sni"`
 }
 ```
 
@@ -4341,8 +4415,9 @@ NetworkPolicyListItemSummary is generated from the NetworkPolicyListItemSummary 
 
 ```go
 type NetworkPolicyListItemSummary struct {
-	Cidrs   int64 `json:"cidrs"`
-	Domains int64 `json:"domains"`
+	Cidrs   int64           `json:"cidrs"`
+	Domains int64           `json:"domains"`
+	SNI     Optional[int64] `json:"sni"`
 }
 ```
 
@@ -4391,6 +4466,35 @@ UnmarshalJSON decodes NetworkPolicyListResponse and checks required fields.
 
 ```go
 func (m *NetworkPolicyListResponse) UnmarshalJSON(data []byte) error
+```
+
+(go-networkpolicysnirule)=
+### type NetworkPolicySNIRule
+
+NetworkPolicySNIRule is generated from the NetworkPolicySNIRule schema.
+
+```go
+type NetworkPolicySNIRule struct {
+	Domain string `json:"domain"`
+}
+```
+
+(go-networkpolicysnirule-marshaljson)=
+#### NetworkPolicySNIRule.MarshalJSON
+
+MarshalJSON encodes NetworkPolicySNIRule with exact wire names.
+
+```go
+func (m NetworkPolicySNIRule) MarshalJSON() ([]byte, error)
+```
+
+(go-networkpolicysnirule-unmarshaljson)=
+#### NetworkPolicySNIRule.UnmarshalJSON
+
+UnmarshalJSON decodes NetworkPolicySNIRule and checks required fields.
+
+```go
+func (m *NetworkPolicySNIRule) UnmarshalJSON(data []byte) error
 ```
 
 (go-networkpolicytag)=
@@ -4540,6 +4644,7 @@ type OperationEventType string
 (go-operationeventtypeshutdown)=
 (go-operationeventtypeinspect)=
 (go-operationeventtypefileupload)=
+(go-operationeventtypevtyattach)=
 (go-operationeventtypecompletion)=
 (go-operationeventtypeinit)=
 #### const OperationEventTypeInit (group)
@@ -4559,6 +4664,7 @@ const (
 	OperationEventTypeShutdown   OperationEventType = "shutdown"
 	OperationEventTypeInspect    OperationEventType = "inspect"
 	OperationEventTypeFileUpload OperationEventType = "file_upload"
+	OperationEventTypeVtyAttach  OperationEventType = "vty_attach"
 	OperationEventTypeCompletion OperationEventType = "completion"
 )
 ```
@@ -4573,6 +4679,8 @@ type OperationInstanceMetadata struct {
 	Command          Optional[string]                     `json:"command"`
 	KeepAlive        Optional[bool]                       `json:"keep_alive"`
 	Disposable       Optional[bool]                       `json:"disposable"`
+	Swap             Optional[bool]                       `json:"swap"`
+	SwapRatio        Optional[float64]                    `json:"swap_ratio"`
 	Hostname         Optional[string]                     `json:"hostname"`
 	Image            string                               `json:"image"`
 	Args             Optional[[]string]                   `json:"args"`
@@ -4936,6 +5044,7 @@ type ProcessResourcesLimits struct {
 	MemoryMib       Optional[int64] `json:"memory_mib"`
 	MemoryHardMib   Optional[int64] `json:"memory_hard_mib"`
 	AddressSpaceMib Optional[int64] `json:"address_space_mib"`
+	Swap            Optional[bool]  `json:"swap"`
 }
 ```
 
@@ -5167,6 +5276,8 @@ type SpawnInstanceWithResponseOptions struct {
 	Command          Optional[string]
 	KeepAlive        Optional[bool]
 	Disposable       Optional[bool]
+	Swap             Optional[bool]
+	SwapRatio        Optional[float64]
 	Hostname         Optional[string]
 	Args             Optional[[]string]
 	Shell            Optional[bool]

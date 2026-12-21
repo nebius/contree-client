@@ -19,6 +19,7 @@ _INITIALISMS = {
     "ip": "IP",
     "json": "JSON",
     "sha256": "SHA256",
+    "sni": "SNI",
     "sse": "SSE",
     "uid": "UID",
     "uri": "URI",

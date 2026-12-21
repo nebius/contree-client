@@ -22,6 +22,7 @@ export const OPERATION_EVENT_TYPES = Object.freeze([
   "shutdown",
   "inspect",
   "file_upload",
+  "vty_attach",
   "completion",
 ]);
 
@@ -805,6 +806,7 @@ export class InstanceResourcesLimits {
     this.memoryMib = fields.memoryMib;
     this.memoryHardMib = fields.memoryHardMib;
     this.addressSpaceMib = fields.addressSpaceMib;
+    this.swap = fields.swap;
     this.maxLayerBytes = fields.maxLayerBytes;
   }
 
@@ -815,6 +817,7 @@ export class InstanceResourcesLimits {
       memoryMib: data["memory_mib"],
       memoryHardMib: data["memory_hard_mib"],
       addressSpaceMib: data["address_space_mib"],
+      swap: data["swap"],
       maxLayerBytes: data["max_layer_bytes"],
     });
   }
@@ -836,6 +839,9 @@ export class InstanceResourcesLimits {
     if (this.addressSpaceMib !== undefined) {
       data["address_space_mib"] = this.addressSpaceMib;
     }
+    if (this.swap !== undefined) {
+      data["swap"] = this.swap;
+    }
     if (this.maxLayerBytes !== undefined) {
       data["max_layer_bytes"] = this.maxLayerBytes;
     }
@@ -850,6 +856,7 @@ export class ProcessResourcesLimits {
     this.memoryMib = fields.memoryMib;
     this.memoryHardMib = fields.memoryHardMib;
     this.addressSpaceMib = fields.addressSpaceMib;
+    this.swap = fields.swap;
   }
 
   static fromWire(data) {
@@ -858,6 +865,7 @@ export class ProcessResourcesLimits {
       memoryMib: data["memory_mib"],
       memoryHardMib: data["memory_hard_mib"],
       addressSpaceMib: data["address_space_mib"],
+      swap: data["swap"],
     });
   }
 
@@ -874,6 +882,9 @@ export class ProcessResourcesLimits {
     }
     if (this.addressSpaceMib !== undefined) {
       data["address_space_mib"] = this.addressSpaceMib;
+    }
+    if (this.swap !== undefined) {
+      data["swap"] = this.swap;
     }
     return data;
   }
@@ -964,11 +975,32 @@ export class NetworkPolicyDomainRule {
   }
 }
 
+export class NetworkPolicySNIRule {
+  constructor(fields = {}) {
+    this.domain = fields.domain;
+  }
+
+  static fromWire(data) {
+    return new NetworkPolicySNIRule({
+      domain: data["domain"],
+    });
+  }
+
+  toWire() {
+    const data = {};
+    if (this.domain !== undefined) {
+      data["domain"] = this.domain;
+    }
+    return data;
+  }
+}
+
 /** An allowlist of destination networks, protocols, and ports. */
 export class NetworkPolicyCreateRequest {
   constructor(fields = {}) {
     this.cidrs = fields.cidrs;
     this.domains = fields.domains;
+    this.sni = fields.sni;
   }
 
   static fromWire(data) {
@@ -983,6 +1015,10 @@ export class NetworkPolicyCreateRequest {
           : data["domains"].map((item) =>
               NetworkPolicyDomainRule.fromWire(item),
             ),
+      sni:
+        data["sni"] == null
+          ? data["sni"]
+          : data["sni"].map((item) => NetworkPolicySNIRule.fromWire(item)),
     });
   }
 
@@ -997,6 +1033,10 @@ export class NetworkPolicyCreateRequest {
         this.domains === null
           ? null
           : this.domains.map((item) => item.toWire());
+    }
+    if (this.sni !== undefined) {
+      data["sni"] =
+        this.sni === null ? null : this.sni.map((item) => item.toWire());
     }
     return data;
   }
@@ -1066,6 +1106,7 @@ export class NetworkPolicy {
     this.uuid = fields.uuid;
     this.cidrs = fields.cidrs;
     this.domains = fields.domains;
+    this.sni = fields.sni;
   }
 
   static fromWire(data) {
@@ -1075,6 +1116,10 @@ export class NetworkPolicy {
       domains: data["domains"].map((item) =>
         NetworkPolicyDomainRule.fromWire(item),
       ),
+      sni:
+        data["sni"] == null
+          ? data["sni"]
+          : data["sni"].map((item) => NetworkPolicySNIRule.fromWire(item)),
     });
   }
 
@@ -1093,6 +1138,10 @@ export class NetworkPolicy {
           ? null
           : this.domains.map((item) => item.toWire());
     }
+    if (this.sni !== undefined) {
+      data["sni"] =
+        this.sni === null ? null : this.sni.map((item) => item.toWire());
+    }
     return data;
   }
 }
@@ -1101,12 +1150,14 @@ export class NetworkPolicyListItemSummary {
   constructor(fields = {}) {
     this.cidrs = fields.cidrs;
     this.domains = fields.domains;
+    this.sni = fields.sni;
   }
 
   static fromWire(data) {
     return new NetworkPolicyListItemSummary({
       cidrs: data["cidrs"],
       domains: data["domains"],
+      sni: data["sni"],
     });
   }
 
@@ -1117,6 +1168,9 @@ export class NetworkPolicyListItemSummary {
     }
     if (this.domains !== undefined) {
       data["domains"] = this.domains;
+    }
+    if (this.sni !== undefined) {
+      data["sni"] = this.sni;
     }
     return data;
   }
@@ -1307,6 +1361,8 @@ export class InstanceSpawnRequest {
     this.command = fields.command;
     this.keepAlive = fields.keepAlive;
     this.disposable = fields.disposable;
+    this.swap = fields.swap;
+    this.swapRatio = fields.swapRatio;
     this.hostname = fields.hostname;
     this.args = fields.args;
     this.shell = fields.shell;
@@ -1330,6 +1386,8 @@ export class InstanceSpawnRequest {
       command: data["command"],
       keepAlive: data["keep_alive"],
       disposable: data["disposable"],
+      swap: data["swap"],
+      swapRatio: data["swap_ratio"],
       hostname: data["hostname"],
       args: data["args"],
       shell: data["shell"],
@@ -1378,6 +1436,12 @@ export class InstanceSpawnRequest {
     }
     if (this.disposable !== undefined) {
       data["disposable"] = this.disposable;
+    }
+    if (this.swap !== undefined) {
+      data["swap"] = this.swap;
+    }
+    if (this.swapRatio !== undefined) {
+      data["swap_ratio"] = this.swapRatio;
     }
     if (this.hostname !== undefined) {
       data["hostname"] = this.hostname;
@@ -1438,9 +1502,10 @@ export class InstanceSpawnRequest {
   }
 }
 
-/** Resource usage of the primary process. A keep-alive instance has no primary process; its process usage fields are -1, while monotonic_time records its lifetime in seconds. */
+/** Resource usage of the requested process or the primary process of an operation. Operation results count swap across all workload trees at shutdown. Subprocess results count swap only for the requested process tree at exit. */
 export class InstanceResultResources {
   constructor(fields = {}) {
+    this.swaps = fields.swaps;
     this.blockInput = fields.blockInput;
     this.blockOutput = fields.blockOutput;
     this.cost = fields.cost;
@@ -1452,7 +1517,8 @@ export class InstanceResultResources {
     this.pageFaultsIo = fields.pageFaultsIo;
     this.sharedMemory = fields.sharedMemory;
     this.signals = fields.signals;
-    this.swaps = fields.swaps;
+    this.swapPageIn = fields.swapPageIn;
+    this.swapPageOut = fields.swapPageOut;
     this.systemCpuTime = fields.systemCpuTime;
     this.unsharedMemory = fields.unsharedMemory;
     this.userCpuTime = fields.userCpuTime;
@@ -1461,6 +1527,7 @@ export class InstanceResultResources {
 
   static fromWire(data) {
     return new InstanceResultResources({
+      swaps: data["swaps"],
       blockInput: data["block_input"],
       blockOutput: data["block_output"],
       cost: data["cost"],
@@ -1472,7 +1539,8 @@ export class InstanceResultResources {
       pageFaultsIo: data["page_faults_io"],
       sharedMemory: data["shared_memory"],
       signals: data["signals"],
-      swaps: data["swaps"],
+      swapPageIn: data["swap_page_in"],
+      swapPageOut: data["swap_page_out"],
       systemCpuTime: data["system_cpu_time"],
       unsharedMemory: data["unshared_memory"],
       userCpuTime: data["user_cpu_time"],
@@ -1482,6 +1550,9 @@ export class InstanceResultResources {
 
   toWire() {
     const data = {};
+    if (this.swaps !== undefined) {
+      data["swaps"] = this.swaps;
+    }
     if (this.blockInput !== undefined) {
       data["block_input"] = this.blockInput;
     }
@@ -1515,8 +1586,11 @@ export class InstanceResultResources {
     if (this.signals !== undefined) {
       data["signals"] = this.signals;
     }
-    if (this.swaps !== undefined) {
-      data["swaps"] = this.swaps;
+    if (this.swapPageIn !== undefined) {
+      data["swap_page_in"] = this.swapPageIn;
+    }
+    if (this.swapPageOut !== undefined) {
+      data["swap_page_out"] = this.swapPageOut;
     }
     if (this.systemCpuTime !== undefined) {
       data["system_cpu_time"] = this.systemCpuTime;
@@ -1659,6 +1733,8 @@ export class InstanceSpawnResponse {
     this.timeout = fields.timeout;
     this.truncateOutputAt = fields.truncateOutputAt;
     this.disposable = fields.disposable;
+    this.swap = fields.swap;
+    this.swapRatio = fields.swapRatio;
     this.files = fields.files;
     this.result = fields.result;
   }
@@ -1693,6 +1769,8 @@ export class InstanceSpawnResponse {
       timeout: data["timeout"],
       truncateOutputAt: data["truncate_output_at"],
       disposable: data["disposable"],
+      swap: data["swap"],
+      swapRatio: data["swap_ratio"],
       files:
         data["files"] == null
           ? data["files"]
@@ -1769,6 +1847,12 @@ export class InstanceSpawnResponse {
     }
     if (this.disposable !== undefined) {
       data["disposable"] = this.disposable;
+    }
+    if (this.swap !== undefined) {
+      data["swap"] = this.swap;
+    }
+    if (this.swapRatio !== undefined) {
+      data["swap_ratio"] = this.swapRatio;
     }
     if (this.files !== undefined) {
       data["files"] =
@@ -1864,6 +1948,8 @@ export class OperationInstanceMetadata {
     this.command = fields.command;
     this.keepAlive = fields.keepAlive;
     this.disposable = fields.disposable;
+    this.swap = fields.swap;
+    this.swapRatio = fields.swapRatio;
     this.hostname = fields.hostname;
     this.args = fields.args;
     this.shell = fields.shell;
@@ -1888,6 +1974,8 @@ export class OperationInstanceMetadata {
       command: data["command"],
       keepAlive: data["keep_alive"],
       disposable: data["disposable"],
+      swap: data["swap"],
+      swapRatio: data["swap_ratio"],
       hostname: data["hostname"],
       args: data["args"],
       shell: data["shell"],
@@ -1940,6 +2028,12 @@ export class OperationInstanceMetadata {
     }
     if (this.disposable !== undefined) {
       data["disposable"] = this.disposable;
+    }
+    if (this.swap !== undefined) {
+      data["swap"] = this.swap;
+    }
+    if (this.swapRatio !== undefined) {
+      data["swap_ratio"] = this.swapRatio;
     }
     if (this.hostname !== undefined) {
       data["hostname"] = this.hostname;
@@ -2568,6 +2662,31 @@ export class EventDataFileUpload {
   }
 }
 
+export class EventDataVtyAttach {
+  constructor(fields = {}) {
+    this.slot = fields.slot;
+    this.resumed = fields.resumed;
+  }
+
+  static fromWire(data) {
+    return new EventDataVtyAttach({
+      slot: data["slot"],
+      resumed: data["resumed"],
+    });
+  }
+
+  toWire() {
+    const data = {};
+    if (this.slot !== undefined) {
+      data["slot"] = this.slot;
+    }
+    if (this.resumed !== undefined) {
+      data["resumed"] = this.resumed;
+    }
+    return data;
+  }
+}
+
 /** Operation-level startup snapshot.  `hostname`, `kernel`, */
 export class EventDataInit {
   constructor(fields = {}) {
@@ -2849,6 +2968,8 @@ export class EventResources {
     this.ipcMsgsSent = fields.ipcMsgsSent;
     this.ipcMsgsReceived = fields.ipcMsgsReceived;
     this.signalsReceived = fields.signalsReceived;
+    this.swapPageIn = fields.swapPageIn;
+    this.swapPageOut = fields.swapPageOut;
   }
 
   static fromWire(data) {
@@ -2868,6 +2989,8 @@ export class EventResources {
       ipcMsgsSent: data["ipc_msgs_sent"],
       ipcMsgsReceived: data["ipc_msgs_received"],
       signalsReceived: data["signals_received"],
+      swapPageIn: data["swap_page_in"],
+      swapPageOut: data["swap_page_out"],
     });
   }
 
@@ -2917,6 +3040,12 @@ export class EventResources {
     }
     if (this.signalsReceived !== undefined) {
       data["signals_received"] = this.signalsReceived;
+    }
+    if (this.swapPageIn !== undefined) {
+      data["swap_page_in"] = this.swapPageIn;
+    }
+    if (this.swapPageOut !== undefined) {
+      data["swap_page_out"] = this.swapPageOut;
     }
     return data;
   }
@@ -3190,17 +3319,53 @@ export class EventDataNetwork {
   }
 }
 
+/** Swap activity across all workload trees at guest shutdown, when available. */
+export class EventDataShutdownResources {
+  constructor(fields = {}) {
+    this.swaps = fields.swaps;
+    this.swapPageIn = fields.swapPageIn;
+    this.swapPageOut = fields.swapPageOut;
+  }
+
+  static fromWire(data) {
+    return new EventDataShutdownResources({
+      swaps: data["swaps"],
+      swapPageIn: data["swap_page_in"],
+      swapPageOut: data["swap_page_out"],
+    });
+  }
+
+  toWire() {
+    const data = {};
+    if (this.swaps !== undefined) {
+      data["swaps"] = this.swaps;
+    }
+    if (this.swapPageIn !== undefined) {
+      data["swap_page_in"] = this.swapPageIn;
+    }
+    if (this.swapPageOut !== undefined) {
+      data["swap_page_out"] = this.swapPageOut;
+    }
+    return data;
+  }
+}
+
 /** Stream-terminating marker emitted right before the operation */
 export class EventDataShutdown {
   constructor(fields = {}) {
     this.stoppedAt = fields.stoppedAt;
     this.reason = fields.reason;
+    this.resources = fields.resources;
   }
 
   static fromWire(data) {
     return new EventDataShutdown({
       stoppedAt: parseDatetime(data["stopped_at"]),
       reason: data["reason"],
+      resources:
+        data["resources"] == null
+          ? data["resources"]
+          : EventDataShutdownResources.fromWire(data["resources"]),
     });
   }
 
@@ -3212,6 +3377,10 @@ export class EventDataShutdown {
     }
     if (this.reason !== undefined) {
       data["reason"] = this.reason;
+    }
+    if (this.resources !== undefined) {
+      data["resources"] =
+        this.resources === null ? null : this.resources.toWire();
     }
     return data;
   }
@@ -3303,6 +3472,7 @@ export const EVENT_DATA_PARSERS = {
   shutdown: EventDataShutdown,
   inspect: EventDataInspect,
   file_upload: EventDataFileUpload,
+  vty_attach: EventDataVtyAttach,
   completion: EventDataCompletion,
 };
 
@@ -3340,6 +3510,7 @@ const EVENT_DATA_REQUIRED_FIELDS = {
     "status",
     "error",
   ],
+  vty_attach: ["slot", "resumed"],
   completion: ["status", "duration_ms"],
 };
 

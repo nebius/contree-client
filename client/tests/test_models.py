@@ -320,6 +320,14 @@ def test_live_instance_event_payloads(models: ModuleType) -> None:
                 "error": None,
             },
         ),
+        (
+            "vty_attach",
+            models.EventDataVtyAttach,
+            {
+                "slot": 2,
+                "resumed": False,
+            },
+        ),
     ]
     for event_type, expected, payload in cases:
         event = models.OperationEvent.from_dict(

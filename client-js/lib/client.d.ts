@@ -22,6 +22,7 @@ import type {
   NetworkPolicyCIDRRule,
   NetworkPolicyDomainRule,
   NetworkPolicyListResponse,
+  NetworkPolicySNIRule,
   NetworkPolicyTag,
   OperationEvent,
   OperationResponse,
@@ -115,6 +116,7 @@ export declare class ContreeClient {
   createNetworkPolicy(options?: {
     cidrs?: NetworkPolicyCIDRRule[] | undefined;
     domains?: NetworkPolicyDomainRule[] | undefined;
+    sni?: NetworkPolicySNIRule[] | undefined;
   }): Promise<NetworkPolicy>;
   getNetworkPolicy(uuid: string): Promise<NetworkPolicy>;
   deleteNetworkPolicy(uuid: string): Promise<null>;
@@ -160,6 +162,8 @@ export declare class ContreeClient {
       command?: string | null | undefined;
       keepAlive?: boolean | undefined;
       disposable?: boolean | undefined;
+      swap?: boolean | undefined;
+      swapRatio?: number | undefined;
       hostname?: string | undefined;
       args?: string[] | null | undefined;
       shell?: boolean | undefined;
