@@ -405,6 +405,12 @@ and reconnects with `Last-Event-Id`; a transport timeout only ends the follower
 when its absolute deadline has elapsed. Unexpected errors, including malformed
 event data and corrupt compressed bodies, propagate without retry.
 
+`inspect_instance_archive` retries transient connection errors before it yields
+archive bytes. It closes the failed stream and reissues the same GET using the
+policy's jittered backoff and attempt limit. An optional absolute monotonic
+`deadline` applies across all attempts. Transport-specific connection recovery
+can send more than one HTTP request within an SDK attempt.
+
 After observing terminal status, the Python follower reads the retained log
 with `follow=False`, preserving the cursor, filters, and original deadline.
 Live and retained streams use the caller's overall timeout. Both `wait_operation`

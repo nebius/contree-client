@@ -470,6 +470,22 @@ with open("etc.tar.gz", "wb") as archive:
 File downloads have a streaming variant too
 (`inspect_image_download_stream`).
 
+## Instance archives
+
+`inspect_instance_archive(operation_uuid, path)` lazily streams a tar from a
+running instance. The sync and async iterators accept `compressed=True` to
+preserve the response bytes as served.
+
+With a `RetryPolicy`, a transient connection failure before the first nonempty
+chunk can restart the same GET. Each SDK attempt counts toward `max_attempts`,
+including the first. Later failures propagate to the caller. Certificate
+verification failures and HTTP errors end the download immediately.
+
+Pass `deadline=time.monotonic() + seconds` to limit the time available for the
+transfer and retry delays. Expiry raises `TimeoutError`. The iterator checks the
+deadline when it resumes. A synchronous read may finish before the iterator can
+report expiry. The server applies its own 300-second limit to each transfer.
+
 ## Error handling
 
 Every buffered response status of 400 or greater maps to

@@ -377,12 +377,19 @@ class ContreeClient(base.ContreeSyncClient):
                 )
                 while True:
                     timeout = remaining_timeout(spec.deadline, read_maximum)
-                    connection.timeout = timeout
-                    if stream_socket is not None:
-                        stream_socket.settimeout(timeout)
-                    raw = response.read1(CHUNK_SIZE)
+                    # read1() can close the socket after the last body bytes.
+                    if spec._instance_archive and response.isclosed():
+                        raw = b""
+                    else:
+                        connection.timeout = timeout
+                        if stream_socket is not None:
+                            stream_socket.settimeout(timeout)
+                        raw = response.read1(CHUNK_SIZE)
                     remaining_timeout(spec.deadline, None)
                     if not raw:
+                        # read1() does not detect premature EOF for fixed-length bodies.
+                        if spec._instance_archive and response.length:
+                            raise http.client.IncompleteRead(b"", response.length)
                         tail = decoder.flush()
                         if tail:
                             yield tail

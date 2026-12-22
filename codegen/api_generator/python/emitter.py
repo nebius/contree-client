@@ -9,6 +9,7 @@ import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
+from textwrap import dedent, indent
 
 from api_generator.documentation import (
     build_docstring,
@@ -1057,6 +1058,7 @@ from collections.abc import AsyncGenerator, Iterable, Iterator, Sequence
 from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
+from random import uniform
 from types import EllipsisType, TracebackType
 from typing import IO, Any, Literal, TypeVar
 from urllib.parse import urlsplit
@@ -1083,9 +1085,11 @@ from .runtime import (
     decode_event_frame,
     encode_query,
     file_sha256,
+    is_certificate_verification_error,
     is_uuid,
     logger,
     package_version,
+    remaining_timeout,
     retry_generator,
     rewind_body,
 )
@@ -2232,6 +2236,76 @@ def emit_stream_only_method(operation: OperationDef, async_mode: bool) -> list[s
     return lines
 
 
+def emit_instance_archive_method(
+    operation: OperationDef, async_mode: bool
+) -> list[str]:
+    prefix = "async " if async_mode else ""
+    iterator = "AsyncGenerator[bytes, None]" if async_mode else "Iterator[bytes]"
+    stream_context = "async with aclosing" if async_mode else "with closing_iterator"
+    sleeper = "await asyncio.sleep" if async_mode else "time.sleep"
+    body = dedent(f"""\
+        spec = operations.build_{operation.name}({render_passthrough(operation)})
+        spec.deadline = deadline
+        spec._instance_archive = True
+        policy = self.retry
+        max_attempts = policy.max_attempts if policy is not None else 1
+        delays = retry_generator(policy.delays) if policy is not None else iter(())
+        attempt = 0
+        delivered = False
+        while True:
+            remaining_timeout(deadline, None)
+            attempt += 1
+            self.log_request(spec)
+            try:
+                {stream_context}(
+                    self.stream(spec, auto_decompress=not compressed)
+                ) as source:
+                    {prefix}for chunk in source:
+                        remaining_timeout(deadline, None)
+                        delivered = delivered or bool(chunk)
+                        self.log.debug("stream chunk: %d bytes", len(chunk))
+                        yield chunk
+                        remaining_timeout(deadline, None)
+            except APIConnectionError as exc:
+                if is_certificate_verification_error(exc):
+                    raise
+                if deadline_due(deadline):
+                    raise TimeoutError(REQUEST_DEADLINE_MESSAGE) from exc
+                if delivered or (
+                    max_attempts is not None and attempt >= max_attempts
+                ):
+                    raise
+                delay = next(delays) * uniform(0.8, 1.2)
+                retry_at = time.monotonic() + delay
+                if deadline is not None:
+                    retry_at = min(retry_at, deadline)
+                self.log.warning(
+                    "archive connection failed (%s), retrying", type(exc).__name__
+                )
+                while time.monotonic() < retry_at:
+                    {sleeper}(max(0.0, retry_at - time.monotonic()))
+            else:
+                remaining_timeout(deadline, None)
+                return
+        """)
+    return [
+        f"{prefix}def {operation.name}({method_signature(operation)}, *, "
+        f"compressed: bool = False, deadline: float | None = None) -> {iterator}:",
+        *op_docstring(
+            operation,
+            extra_entries=[
+                ("compressed", COMPRESSED_ARG_DOC),
+                (
+                    "deadline",
+                    "absolute time.monotonic() deadline for all attempts and backoff. "
+                    "Checked whenever iteration resumes.",
+                ),
+            ],
+        ),
+        *indent(body, INDENT).splitlines(),
+    ]
+
+
 def emit_sse_method(operation: OperationDef, async_mode: bool) -> list[str]:
     prefix = "async " if async_mode else ""
     event_type = operation.response.type
@@ -2434,6 +2508,8 @@ def emit_api_methods(ir: SpecIR, async_mode: bool) -> list[str]:
     for operation in ir.operations:
         if operation.response.mode is ResponseMode.SSE:
             lines = emit_sse_method(operation, async_mode)
+        elif operation.name == "inspect_instance_archive":
+            lines = emit_instance_archive_method(operation, async_mode)
         elif operation.response.mode is ResponseMode.BYTE_STREAM:
             lines = emit_stream_only_method(operation, async_mode)
         else:

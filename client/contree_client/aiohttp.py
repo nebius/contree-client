@@ -19,6 +19,7 @@ from .runtime import (
     RequestSpec,
     ResponseData,
     RetryPolicy,
+    _await_archive_transport,
     error_for_response,
     library_version,
     preserve_response_status,
@@ -43,9 +44,12 @@ def normalize_errors() -> Iterator[None]:
         raise APIConnectionError(str(exc)) from exc
     except (aiohttp.ClientConnectionError, asyncio.TimeoutError, TimeoutError) as exc:
         # asyncio.TimeoutError is a separate type on Python 3.10.
-        raise APIConnectionError(
+        error = APIConnectionError(
             str(exc), timed_out=isinstance(exc, (asyncio.TimeoutError, TimeoutError))
-        ) from exc
+        )
+        if isinstance(exc, aiohttp.ServerFingerprintMismatch):
+            error._certificate_verification_failed = True
+        raise error from exc
 
 
 class ContreeAsyncClient(base.ContreeAsyncClient):
@@ -204,13 +208,18 @@ class ContreeAsyncClient(base.ContreeAsyncClient):
                             body,
                         )
                 source = response.content.iter_chunked(CHUNK_SIZE)
+                wait_for = (
+                    _await_archive_transport
+                    if spec._instance_archive
+                    else asyncio.wait_for
+                )
                 while True:
                     timeout = remaining_timeout(spec.deadline, None)
                     try:
                         if timeout is None:
                             chunk = await anext(source)
                         else:
-                            chunk = await asyncio.wait_for(anext(source), timeout)
+                            chunk = await wait_for(anext(source), timeout)
                     except StopAsyncIteration:
                         return
                     remaining_timeout(spec.deadline, None)
